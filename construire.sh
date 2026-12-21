@@ -29,6 +29,8 @@ python3 outils/traductions.py "build/textes/${ARCHS[1]}" langues/fr.lproj/Locali
 
 lipo -create build/PhotoSort-* -output "$APP/Contents/MacOS/PhotoSort"
 cp Info.plist "$APP/Contents/Info.plist"
+# un numéro par compilation : sinon macOS croit que rien n'a changé et garde l'ancienne icône
+plutil -replace CFBundleVersion -string "$(date +%Y%m%d.%H%M)" "$APP/Contents/Info.plist"
 cp AppIcon.icns "$APP/Contents/Resources/"
 cp "READ ME FIRST.txt" langues/en.lproj/Help.txt
 cp -R langues/*.lproj "$APP/Contents/Resources/"
@@ -48,5 +50,6 @@ if [[ "$1" == "--installer" ]]; then
   sleep 1
   rm -rf "/Applications/Photo Sort.app"
   ditto "$APP" "/Applications/Photo Sort.app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/Photo Sort.app" || true
   echo "Installée : /Applications/Photo Sort.app"
 fi
