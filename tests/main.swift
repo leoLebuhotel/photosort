@@ -197,6 +197,8 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier((try? await Compresseur.verifier(video: v2, original: coupee, images: 200, son: false)) == nil, "des images manquent : refusée")
 
     titre("Démonstration")
+    let memeA = ElementDemo.creer(1, graine: 3, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
+    verifier(a == memeA && a != b && Set([a, memeA, b]).count == 2, "deux fausses photos se comparent sans arrêter l'app")
     verifier(Stockage.dossier.path.contains("PhotoSort-demo"), "les essais n'écrivent pas dans les vrais choix")
 }
 
