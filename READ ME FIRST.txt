@@ -1,0 +1,75 @@
+PHOTO SORT 3
+============
+
+Tidy your Photos library: keep, delete or compress, with suggestions made on your Mac.
+Nothing leaves your Mac, and nothing changes in Photos until you confirm.
+
+
+INSTALL (once)
+--------------
+1. You need macOS 14 (Sonoma) or newer. Plug your Mac in the first time.
+2. Drag "Photo Sort" into your Applications folder and double-click it.
+3. macOS says it can't check the app, because it doesn't come from the App Store. Click "Done",
+   then open System Settings > Privacy & Security, scroll down, and click "Open Anyway".
+4. Click "Continue", then choose "Allow Full Access" to your photos.
+
+Photo Sort works on your System Photo Library, the one that syncs with iCloud. If your photos are only
+in iCloud ("Optimize Mac Storage"), that's fine: each one is downloaded when you look at it.
+
+
+HOME
+----
+Photo Sort opens on Home: what is left, photos or videos, the order, then what to sort: everything, suggestions,
+a type, an album, a year or a month. While sorting, Esc or the back arrow returns to Home (also Shift-Cmd-H).
+
+
+SORT
+----
+Left arrow     delete             or drag the photo left, or swipe with two fingers
+Right arrow    keep               or drag it right
+Down arrow     compress           or drag it down
+Up arrow, Cmd-Z   undo            as far back as you like
+Space or Z     zoom               pinch or double-click also work; Space plays or pauses a video
+F favorite    A add to an album    C compare with a similar photo    I details    L play a Live Photo    M sound
+
+You can change the letters in Settings (Cmd-comma). Every action is also in the Photo menu.
+The filter button chooses photos or videos, the order, the size, a year, and a goal such as 10 minutes.
+You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
+
+
+SUGGESTIONS
+-----------
+Photo Sort looks through your photos in the background and prepares:
+  Duplicates           the same picture twice; the best copy stays
+  Similar Photos       taken within 10 minutes; the best one is proposed (faces, sharpness, favorites first)
+  Blurry or dark, papers, screenshots, objects, very short videos
+  Like what you delete, once you have kept and deleted about 60 photos
+Everything is already checked: uncheck what you want to keep, then confirm. Favorites are never suggested.
+
+
+FREE UP SPACE WITHOUT DELETING
+------------------------------
+  Live Photos     keep the picture, remove the motion
+  Edited Items    remove the hidden original that Photos keeps
+  Videos          make large videos smaller
+  RAW + JPEG      keep only one of the two files
+
+
+REVIEW
+------
+Your decisions wait in Review, and you can still change all of them there.
+Delete      your Mac asks you to confirm. Items stay 30 days in Photos > Recently Deleted. With iCloud Photos,
+            they also go from your iPhone; in a Shared Library, they go for everyone.
+Compress    your Mac prepares the smaller versions while you keep sorting, checks them, then asks before
+            replacing the originals. Date, location, albums, favorite, name, HDR and Portrait depth are kept.
+            Photo Sort tells you what won't be: people's names (Photos recognizes them again), the ability to
+            undo an edit, spatial audio. Captions and keywords are kept on macOS 27 or newer.
+Space comes back when Recently Deleted is emptied, automatically after 30 days.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+"Can't be opened"              do step 3 of Install again.
+Only some photos appear        System Settings > Privacy & Security > Photos > Photo Sort > Full Access.
+A photo stays blurry           check your internet connection.
+Your decisions are backed up every day (Settings > Your Data). Hidden photos and shared albums are never touched.

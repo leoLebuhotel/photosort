@@ -1,0 +1,272 @@
+// Compresser une photo ou une vidéo : trois choix avec leur taille, un aperçu avant / après, et ce qui ne sera pas gardé.
+// Le curseur est dans « Custom ». Photos : la qualité affichée est mesurée sur le résultat. Vidéos : pas de note, aucune mesure
+// simple n'est fiable (vérifié contre VMAF) ; on compare soi-même avant et après.
+import AVFoundation
+import Photos
+import SwiftUI
+
+struct PanneauCompression: View {
+    let asset: PHAsset
+    let valider: (Reglage) -> Void
+    @Environment(Bibliotheque.self) private var biblio
+    @Environment(\.dismiss) private var fermer
+    @State private var reglage = Reglage(qualite: 70, cote: 0)
+    @State private var perso = false
+    @State private var sources: Compresseur.Sources?
+    @State private var telechargement: Double?
+    @State private var erreur: String?
+    @State private var octets: Int64?              // taille mesurée
+    @State private var note: Double?
+    @State private var calcul = false
+    @State private var avant: CGImage?
+    @State private var apres: CGImage?
+    @State private var voirAvant = false
+    @State private var partage = ZoomPartage()
+    @State private var essai: (avant: LecteurVideo, apres: LecteurVideo)?
+    @State private var temporaire: URL?
+
+    private var video: Bool { asset.mediaType == .video }
+    private var fiche: Fiche { biblio.fiche(asset) }
+    private var presets: [Preset] { Compresseur.presets(asset) }
+    private var prevu: Int64 { octets ?? Compresseur.estimer(asset, reglage, fiche) }
+    private var gain: Int64 { fiche.total - prevu }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            image.frame(height: 380)
+            VStack(alignment: .leading, spacing: 14) {
+                choix
+                if perso { detail }
+                resultat
+                let p = Compresseur.pertes(asset, reglage, fiche)
+                if !p.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Won't be kept", systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.medium)).foregroundStyle(.orange)
+                        ForEach(p, id: \.self) { Text("• " + $0).font(.callout).foregroundStyle(.secondary) }
+                    }
+                }
+                HStack {
+                    Text("Nothing changes until you confirm in Review.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel", role: .cancel) { fermer() }.keyboardShortcut(.cancelAction)
+                    Button("Compress") { fermer(); valider(reglage) }.keyboardShortcut(.defaultAction).disabled(gain < fiche.total / 20)
+                }
+            }
+            .padding(20)
+        }
+        .frame(width: 720)
+        .onAppear {
+            if let p = presets.dropFirst().first ?? presets.first { reglage = p.reglage }
+            else { reglage = Reglage(qualite: 70, cote: 0); perso = true }
+        }
+        .task { if !video { await preparer() } }
+        .task(id: reglage) { octets = nil; note = nil; if video { arreterEssai() } else { await mesurer() } }
+        .onDisappear {
+            arreterEssai()
+            if let sources { Compresseur.nettoyer(sources) }
+            if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
+        }
+        .onKeyPress(characters: .init(charactersIn: "123a")) { k in
+            if k.characters == "a" { voirAvant.toggle() } else if let n = Int(k.characters), n <= presets.count { reglage = presets[n - 1].reglage }
+            return .handled
+        }
+    }
+
+    // MARK: - Aperçu
+
+    private var image: some View {
+        ZStack {
+            Color(nsColor: .underPageBackgroundColor)
+            if let essai { VueLecteur(l: voirAvant ? essai.avant : essai.apres).id(voirAvant) }
+            else if let im = voirAvant ? avant : (apres ?? avant) { VueZoom(image: im, partage: partage) }
+            else { VueImage(asset: asset).padding(12) }
+            if let t = telechargement, t < 1 { JaugeICloud(progres: t) } else if calcul { ProgressView().padding(14).background(.regularMaterial, in: Circle()) }
+        }
+        .overlay(alignment: .bottom) {
+            HStack {
+                if apres != nil || essai != nil {
+                    Picker("Show", selection: $voirAvant) { Text("Before").tag(true); Text("After").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize().help("Switch (A). Double-click the picture to zoom in.")
+                } else if video {
+                    Button("Preview 3 Seconds") { Task { await essayer() } }.disabled(calcul).help("Compresses a short piece to compare, and to get a precise size")
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    // MARK: - Réglages
+
+    private var choix: some View {
+        HStack(spacing: 10) {
+            ForEach(Array(presets.enumerated()), id: \.element.id) { _, p in
+                bouton(p.titre, p.detail, Compresseur.estimer(asset, p.reglage, fiche), !perso && egal(p.reglage)) { perso = false; reglage = p.reglage }
+            }
+            if fiche.raw > 0 && fiche.jpeg > 0 && !asset.hasAdjustments {
+                bouton(String(localized: "JPEG Only"), String(localized: "Untouched"), fiche.jpeg, reglage.garde == .jpeg) { perso = false; reglage = Reglage(qualite: 100, cote: 0, garde: .jpeg) }
+                bouton(String(localized: "RAW Only"), String(localized: "Untouched"), fiche.raw, reglage.garde == .raw) { perso = false; reglage = Reglage(qualite: 100, cote: 0, garde: .raw) }
+            }
+            bouton(String(localized: "Custom"), String(localized: "Your settings"), nil, perso) { perso = true; reglage.garde = nil; if reglage.qualite >= 100 { reglage.qualite = 70 } }
+        }
+    }
+
+    private func egal(_ r: Reglage) -> Bool { reglage.qualite == r.qualite && reglage.cote == r.cote && reglage.garde == r.garde }
+
+    private func bouton(_ t: String, _ d: String, _ o: Int64?, _ actif: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(t).fontWeight(.medium)
+                Text(d).font(.caption).foregroundStyle(.secondary)
+                Text(o.map { Format.taille($0) } ?? " ").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity).padding(.vertical, 9).padding(.horizontal, 4)
+            .background(actif ? Color.accentColor.opacity(0.14) : .primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(actif ? Color.accentColor : .clear, lineWidth: 2))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(actif ? .isSelected : [])
+    }
+
+    private var detail: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+            GridRow {
+                Text("Quality")
+                HStack {
+                    Slider(value: Binding(get: { Double(reglage.qualite) }, set: { reglage.qualite = Int($0.rounded()) }), in: 0...99).accessibilityLabel("Quality")
+                    Text("\(reglage.qualite)").monospacedDigit().frame(width: 28, alignment: .trailing)
+                }
+            }
+            GridRow {
+                Text("Size")
+                Picker("Size", selection: $reglage.cote) {
+                    Text("Original").tag(0)
+                    if video { if max(asset.pixelWidth, asset.pixelHeight) > 1920 { Text(verbatim: "1080p").tag(1920) }; Text(verbatim: "720p").tag(1280) }
+                    else { Text("12 megapixels").tag(4032); Text("5 megapixels").tag(2560) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            if fiche.live > 0 {
+                GridRow {
+                    Text("Live Photo")
+                    Toggle("Keep the motion (\(Format.taille(fiche.live)))", isOn: Binding(get: { reglage.sansLive != true }, set: { reglage.sansLive = $0 ? nil : true }))
+                }
+            }
+        }
+    }
+
+    private var resultat: some View {
+        HStack(spacing: 8) {
+            Text(Format.taille(fiche.total)).foregroundStyle(.secondary)
+            Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityLabel("becomes")
+            Text((octets == nil ? "≈ " : "") + Format.taille(prevu)).fontWeight(.semibold)
+            if fiche.total > 0 && gain > 0 { Text("−\(Int((Double(gain) / Double(fiche.total) * 100).rounded())) %").foregroundStyle(.green) }
+            Spacer()
+            if let erreur { Label(erreur, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(2) }
+            else if gain < fiche.total / 20 { Text("Already small: nothing to gain").foregroundStyle(.secondary) }
+            else if reglage.garde != nil { Text("Picture unchanged") }
+            else if video { Text(essai == nil ? "Preview to compare" : "Compare before and after").foregroundStyle(.secondary) }
+            else if let note {
+                let n = Compresseur.note(note)
+                Label(n.texte, systemImage: ["checkmark.seal.fill", "checkmark.circle", "exclamationmark.triangle"][n.niveau]).foregroundStyle([Color.green, .primary, .orange][n.niveau])
+            }
+        }
+        .monospacedDigit().font(.title3)
+    }
+
+    // MARK: - Mesures
+
+    private func preparer() async {
+        if let d = asset as? ElementDemo { avant = d.image(2400); await mesurer(); return }
+        do {
+            let s = try await Compresseur.telecharger(asset) { p in DispatchQueue.main.async { telechargement = p } }
+            telechargement = nil
+            if Task.isCancelled { return Compresseur.nettoyer(s) }
+            sources = s
+            avant = await Task.detached(priority: .userInitiated) { Compresseur.vignette(s.principal) }.value
+            await mesurer()
+        } catch {
+            telechargement = nil
+            erreur = error.localizedDescription
+        }
+    }
+
+    private func mesurer() async {
+        guard !reglage.estIntact, reglage.garde == nil, let avant else { return }
+        try? await Task.sleep(for: .milliseconds(300))      // on attend que le curseur s'arrête
+        if Task.isCancelled { return }
+        let r = reglage, s = sources, live = r.sansLive == true ? 0 : fiche.live
+        calcul = true
+        defer { if !Task.isCancelled { calcul = false } }
+        let f = Compresseur.dossier.appendingPathComponent("apercu-\(UUID().uuidString).heic")
+        do {
+            let (o, im, n) = try await Task.detached(priority: .userInitiated) { () throws -> (Int64, CGImage?, Double?) in
+                var src = s?.principal, t = s?.octets ?? 0
+                if src == nil {                                  // démonstration : l'image dessinée
+                    let u = f.deletingPathExtension().appendingPathExtension("src.heic")
+                    guard let d = CGImageDestinationCreateWithURL(u as CFURL, "public.heic" as CFString, 1, nil) else { return (0, nil, nil) }
+                    CGImageDestinationAddImage(d, avant, [kCGImageDestinationLossyCompressionQuality: 0.97] as CFDictionary)
+                    CGImageDestinationFinalize(d)
+                    src = u; t = Atelier.octets(u)
+                }
+                let o = try Compresseur.encoderPhoto(src!, q: r.qualite, cote: r.cote, octets: t, sortie: f)
+                let im = Compresseur.vignette(f)
+                if s == nil { try? FileManager.default.removeItem(at: src!) }
+                return (o, im, im.map { Compresseur.ressemblance(avant, $0) })
+            }.value
+            if Task.isCancelled { try? FileManager.default.removeItem(at: f); return }
+            if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
+            temporaire = f
+            octets = s == nil ? nil : o + live
+            apres = im
+            note = n
+            erreur = nil
+        } catch { if !Task.isCancelled { erreur = error.localizedDescription } }
+    }
+
+    private func arreterEssai() { essai?.avant.arreter(); essai?.apres.arreter(); essai = nil }
+
+    /// Trois secondes au milieu de la vidéo : la taille devient précise, et l'on peut comparer.
+    private func essayer() async {
+        calcul = true
+        defer { calcul = false }
+        do {
+            let s: Compresseur.Sources
+            if let sources { s = sources } else {
+                s = try await Compresseur.telecharger(asset) { p in DispatchQueue.main.async { telechargement = p } }
+                telechargement = nil
+                sources = s
+            }
+            let i = try await Compresseur.infos(s.principal), L = min(3, i.duree), r = reglage
+            let plage = CMTimeRange(start: CMTime(seconds: max(0, i.duree / 2 - L / 2), preferredTimescale: 600), duration: CMTime(seconds: L, preferredTimescale: 600))
+            let f = Compresseur.dossier.appendingPathComponent("apercu-\(UUID().uuidString).mov")
+            try await Compresseur.encoderVideo(s.principal, q: r.qualite, cote: r.cote, sortie: f, extrait: plage, avance: { _ in })
+            guard r == reglage else { try? FileManager.default.removeItem(at: f); return }
+            let reel = Double(Atelier.octets(f)) / L, vise = Compresseur.debit(i, r.qualite, r.cote) * 125
+            octets = min(fiche.total, Int64((vise * 1.03 * min(3, max(0.3, reel / vise)) + (i.son ? 160 * 125 : 0)) * i.duree))
+            if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
+            temporaire = f
+            let a = LecteurVideo(), b = LecteurVideo()
+            let ia = AVPlayerItem(asset: await AVMutableComposition.morceau(s.principal, plage) ?? AVURLAsset(url: s.principal))
+            a.lire(ia, duree: L); b.lire(AVPlayerItem(url: f), duree: L)
+            essai = (a, b)
+        } catch {
+            telechargement = nil
+            erreur = error.localizedDescription
+        }
+    }
+}
+
+private struct VueLecteur: View {
+    let l: LecteurVideo
+    var body: some View { if let p = l.lecteur { CoucheVideo(lecteur: p).onAppear { p.seek(to: .zero); p.play() } } }
+}
+
+extension AVMutableComposition {
+    static func morceau(_ u: URL, _ plage: CMTimeRange) async -> AVMutableComposition? {
+        let c = AVMutableComposition(), a = AVURLAsset(url: u)
+        guard let o = try? await a.loadTracks(withMediaType: .video).first, let t = c.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              (try? t.insertTimeRange(plage, of: o, at: .zero)) != nil else { return nil }
+        t.preferredTransform = (try? await o.load(.preferredTransform)) ?? .identity
+        return c
+    }
+}

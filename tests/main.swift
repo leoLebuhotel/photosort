@@ -1,0 +1,209 @@
+// Les règles qui comptent : aucun choix perdu, jamais la dernière copie, rien de perdu en silence à la compression.
+import AVFoundation
+import CoreGraphics
+import Foundation
+import ImageIO
+import Photos
+import SQLite3
+
+setvbuf(stdout, nil, _IONBF, 0)
+nonisolated(unsafe) var rates = 0, faits = 0
+func verifier(_ ok: Bool, _ quoi: String) { faits += 1; if !ok { rates += 1 }; print(ok ? "  ok   \(quoi)" : "  RATÉ \(quoi)") }
+func titre(_ t: String) { print("\n\(t)") }
+let D = FileManager.default.temporaryDirectory.appendingPathComponent("tests-\(UUID().uuidString)", isDirectory: true)
+try FileManager.default.createDirectory(at: D, withIntermediateDirectories: true)
+
+func empreinte(_ x: [Int: Float]) -> [Float] {
+    var v = [Float](repeating: 0, count: Regroupement.dimension)
+    for (k, y) in x { v[k] = y }
+    let n = sqrt(v.reduce(0) { $0 + $1 * $1 })
+    return v.map { $0 / n }
+}
+
+@MainActor func tout() async throws {
+    titre("Choix absents")
+    let t0 = Date(), vieux = t0.addingTimeInterval(-40 * 86400), recent = t0.addingTimeInterval(-5 * 86400)
+    verifier(Presence.aOublier(absents: ["a": vieux, "b": recent], total: 100, accesComplet: true) == ["a"], "oublié seulement après 30 jours d'absence")
+    verifier(Presence.aOublier(absents: ["a": vieux], total: 100, accesComplet: false).isEmpty, "accès limité : rien n'est oublié")
+    verifier(Presence.aOublier(absents: Dictionary(uniqueKeysWithValues: (0..<60).map { ("\($0)", vieux) }), total: 100, accesComplet: true).isEmpty, "autre photothèque (beaucoup d'absents) : rien n'est oublié")
+
+    titre("Base et copies de secours")
+    let d = D.appendingPathComponent("base", isDirectory: true)
+    try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    do {
+        let (b, reprise) = Stockage.ouvrir(dans: d)
+        verifier(!reprise, "première ouverture")
+        try b.executer("INSERT INTO decision(id, choix, date) VALUES('x', 'garder', 1)")
+        Stockage.sauvegarder(b, dans: d.appendingPathComponent("Backups"))
+        verifier((try? b.lot([("INSERT INTO decision(id, choix, date) VALUES('y', 'garder', 1)", []), ("INSERT INTO rien VALUES(1)", [])])) == nil, "une écriture ratée est signalée")
+        var n = 0
+        try b.lire("SELECT COUNT(*) FROM decision") { n = Int($0.entier(0)) }
+        verifier(n == 1, "… et rien n'est écrit à moitié")
+    }
+    for s in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: d.appendingPathComponent("photosort.db").path + s) }
+    try Data(repeating: 7, count: 50_000).write(to: d.appendingPathComponent("photosort.db"))
+    let (b2, reprise) = Stockage.ouvrir(dans: d)
+    var garde: String?
+    try b2.lire("SELECT choix FROM decision WHERE id = 'x'") { garde = $0.texte(0) }
+    verifier(reprise && garde == "garder", "fichier abîmé : la dernière copie est reprise")
+    verifier(try FileManager.default.contentsOfDirectory(atPath: d.path).contains { $0.hasPrefix("damaged-") }, "le fichier abîmé est mis de côté, pas effacé")
+
+    titre("Photos semblables")
+    // A ressemble à B, B à C, mais pas A à C : l'ancienne version les mettait ensemble et proposait de jeter C
+    let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, v: empreinte([k: 1, k + 1: 1])) }
+    let gc = Regroupement.semblables(ch)
+    verifier(gc.allSatisfy { g in g.proches.allSatisfy { x in Regroupement.distance(ch.first { $0.id == x }!.v, ch.first { $0.id == g.meilleure }!.v) < Regroupement.ecart } }, "jamais proposée si elle ne ressemble pas à celle qui reste")
+    verifier(!gc.contains { $0.ids.contains("c0") && $0.ids.contains("c7") }, "pas de réaction en chaîne")
+    let rafale = (0..<30).map { k in Point(id: "r\(k)", date: Double(k), v: empreinte([0: 1, 1 + k: 0.1]), note: k == 17 ? 2 : 1) }
+    let gr = Regroupement.semblables(rafale)
+    verifier(gr.allSatisfy { $0.ids.count <= Regroupement.maximum } && gr.reduce(0) { $0 + $1.ids.count } == 30, "un grand groupe est coupé sans perdre de photo")
+    verifier(gr.contains { $0.meilleure == "r17" }, "la mieux notée est conseillée")
+    var fav = rafale[0..<5].map { $0 }; fav[2].prefere = true; fav[4].note = 9
+    verifier(Regroupement.semblables(fav).first?.meilleure == "r2", "une favorite passe avant tout")
+    var gens = rafale[0..<3].map { $0 }; gens[0].visages = 4; gens[1].visages = 4; gens[2].visages = 1; gens[2].note = 9
+    verifier(Regroupement.semblables(gens).first?.meilleure != "r2", "pas celle où il manque quelqu'un")
+    verifier(Regroupement.semblables([rafale[0], Point(id: "tard", date: 700, v: rafale[1].v)]).isEmpty, "plus de 10 minutes d'écart : pas un groupe")
+
+    titre("Doublons")
+    let a = ElementDemo.creer(1, graine: 3, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
+    let b = ElementDemo.creer(2, graine: 3, variante: 1, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
+    verifier(Preuve.sure(Preuve.comparer(a.image(2000)!, a.image(1100)!)), "la même image, plus petite : double")
+    verifier(!Preuve.sure(Preuve.comparer(a.image(2000)!, b.image(2000)!)), "la photo suivante de la rafale : pas un double")
+    let g = CGContext(data: nil, width: 2000, height: 1500, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    g.draw(a.image(2000)!, in: CGRect(x: 0, y: 0, width: 2000, height: 1500))
+    verifier(!Preuve.sure(Preuve.comparer(a.image(2000)!, g.makeImage()!)), "la version en noir et blanc : pas un double")
+    verifier(Regroupement.reunir([("a", "b"), ("b", "c"), ("x", "y")]).map(\.count).sorted() == [2, 3], "trois exemplaires réunis")
+
+    titre("Jamais la dernière copie")
+    let l = [a, b]
+    func c(_ presents: Set<String>, _ partants: Set<String>, _ choix: Choix?) -> Controle {
+        Bibliotheque.controler(l, reference: { $0 == a.id ? "ref" : nil }, presents: presents, partants: partants, choix: { _ in choix })
+    }
+    verifier(c(["ref"], [], .garder).retenus.isEmpty, "l'exemplaire gardé est là : on peut supprimer")
+    verifier(c([], [], .garder).retenus.map(\.id) == [a.id] && c([], [], .garder).ok.map(\.id) == [b.id], "il a disparu : seul son double est retenu")
+    verifier(c(["ref"], ["ref"], .garder).retenus.count == 1 && c(["ref"], [], .jeter).retenus.count == 1, "il part aussi : retenu")
+
+    titre("Choix, annuler, rétablir, supprimer")
+    let bib = Bibliotheque()
+    for _ in 0..<200 where !bib.charge || bib.mesure != nil { try await Task.sleep(for: .milliseconds(20)) }
+    let ids = Array(bib.tous.prefix(4)), avant = bib.comptes["tout"]!
+    for (k, id) in ids.enumerated() { bib.decider(id, Decision(choix: k % 2 == 0 ? .jeter : .garder)) }
+    verifier(bib.comptes["tout"] == avant - 4 && bib.bilan.aSupprimer == 2, "quatre choix comptés")
+    bib.annuler(); bib.annuler()
+    verifier(bib.choix(ids[3]) == nil && bib.choix(ids[2]) == nil && bib.choix(ids[1]) == .garder && bib.retour.ids == [ids[2]], "deux annulations, et l'on revient sur la bonne photo")
+    bib.refaire()
+    verifier(bib.choix(ids[2]) == .jeter && bib.peutRefaire && bib.peutAnnuler, "rétablir")
+    bib.decider([ids[0]: Decision(choix: .garder), ids[1]: Decision(choix: .jeter)])
+    bib.annuler()
+    verifier(bib.choix(ids[0]) == .jeter && bib.choix(ids[1]) == .garder, "un groupe s'annule d'un coup")
+    var enBase = 0
+    try bib.base.lire("SELECT COUNT(*) FROM decision") { enBase = Int($0.entier(0)) }
+    verifier(enBase == bib.decisions.count, "la base dit la même chose que l'écran")
+    let absente = "DISPARUE/L0/001"
+    bib.decider(ids[3], Decision(choix: .jeter, raison: .doublon, reference: absente))
+    let n = bib.tous.count, s = try await bib.supprimer(bib.aSupprimer)
+    verifier(s?.nombre == 2 && s?.retenus == 1 && bib.tous.count == n - 2, "deux supprimées, celle sans copie est retenue")
+    verifier(bib.choix(ids[3]) == nil && bib.asset(ids[3]) != nil, "… et remise à trier")
+    verifier(bib.journal().count == 2, "tout est dans l'historique")
+    bib.annuler()
+    verifier(bib.asset(ids[0]) == nil, "annuler après une suppression ne casse rien")
+
+    titre("Versions préparées")
+    let reg = Reglage(qualite: 70, cote: 0)
+    let p = Pret(id: a.id, fichier: D, anime: nil, nom: "x", video: false, avant: 10, apres: 5, signature: "s1", reglage: reg)
+    let ok = Decision(choix: .compresser, reglage: reg)
+    verifier(Atelier.valable(p, present: true, decision: ok, signature: "s1"), "inchangée : on peut remplacer")
+    verifier(!Atelier.valable(p, present: true, decision: ok, signature: "s2"), "retouchée depuis dans Photos : refusée")
+    verifier(!Atelier.valable(p, present: true, decision: Decision(choix: .compresser, reglage: Reglage(qualite: 40, cote: 0)), signature: "s1"), "réglage changé : refusée")
+    verifier(!Atelier.valable(p, present: true, decision: Decision(choix: .garder), signature: "s1"), "choix changé : refusée")
+
+    titre("Préparer puis remplacer")
+    let at = Atelier(), lives = bib.tous.compactMap { bib.asset($0) }.filter { bib.fiche($0).live > 0 && bib.choix($0) == nil }.prefix(3)
+    for x in lives { bib.decider(x.id, Decision(choix: .compresser, reglage: .fixe)) }
+    let prevu = bib.bilan.gain
+    at.verifier(bib)
+    at.lancer(bib)
+    for _ in 0..<400 where at.etat != .repos { try await Task.sleep(for: .milliseconds(20)) }
+    verifier(at.prets.count == 3 && at.erreurs.isEmpty && at.gainPret == prevu, "trois éléments préparés, gain annoncé exact")
+    bib.decider(lives[0].id, Decision(choix: .garder))
+    at.verifier(bib)
+    verifier(at.prets.count == 2, "un avis changé retire la version préparée")
+    let fait = try await at.remplacer(bib)
+    verifier(fait?.nombre == 2 && at.prets.isEmpty && bib.aCompresser.isEmpty, "les deux autres sont remplacées")
+    verifier(try FileManager.default.contentsOfDirectory(atPath: Compresseur.dossier.path).isEmpty, "aucun fichier oublié sur le disque")
+
+    titre("Suggestions")
+    func info(_ id: String, n: Double, garde: Bool = false, protege: Bool = false, capture: Bool = false, jours: Double = 400) -> Suggestions.Info {
+        .init(id: id, m: Mesures(n: n, l: 0.5, c: 0.2, e: 0.3), v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-jours * 86400), capture: capture, protege: protege, garde: garde)
+    }
+    let (su, _, appris) = Suggestions.calculer([info("floue", n: 3), info("nette", n: 40), info("favorite", n: 3, protege: true), info("gardee", n: 3, garde: true), info("groupe", n: 3), info("vieille", n: 30, capture: true), info("neuve", n: 30, capture: true, jours: 3)], exclus: ["groupe"], base: b2)
+    verifier(su[.floue] == ["floue"] && !appris, "seulement la floue : ni favorite, ni déjà gardée, ni membre d'un groupe")
+    verifier(su[.capture] == ["vieille"], "une capture d'écran récente n'est pas proposée")
+
+    titre("Place prise")
+    let T = PHAssetResourceType.self
+    let f = Fiche([(T.photo.rawValue, 3_000, false), (T.pairedVideo.rawValue, 2_000, false), (T.fullSizePhoto.rawValue, 4_000, false), (T.fullSizePairedVideo.rawValue, 1_500, false), (T.adjustmentData.rawValue, 10, false)], video: false)
+    verifier(f.total == 10_510 && f.live == 1_500 && f.cache == 5_010, "Live Photo retouchée : animation et original caché")
+    let w = Fiche([(T.photo.rawValue, 14_000, false), (T.alternatePhoto.rawValue, 33_000, true)], video: false)
+    verifier(w.raw == 33_000 && w.jpeg == 14_000 && w.cache == 0, "RAW + JPEG")
+    verifier(Compresseur.estimer(a, Reglage(qualite: 100, cote: 0, garde: .jpeg), w) == 14_000, "ne garder que le JPEG")
+
+    titre("Compresser une photo")
+    let src = D.appendingPathComponent("source.heic"), sortie = D.appendingPathComponent("sortie.heic"), im = a.image(4032)!
+    let dst = CGImageDestinationCreateWithURL(src as CFURL, "public.heic" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dst, im, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+    // une fausse carte de profondeur, comme celle d'un portrait
+    var pb: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_DisparityFloat16, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pb)
+    var type: NSString?
+    if let pb, let dd = try? AVDepthData(fromDictionaryRepresentation: [kCGImageAuxiliaryDataInfoData as String: Data(count: 320 * 240 * 2), kCGImageAuxiliaryDataInfoDataDescription as String: ["PixelFormat": Int(CVPixelBufferGetPixelFormatType(pb)), "Width": 320, "Height": 240, "BytesPerRow": 640]] as [AnyHashable: Any]),
+       let rep = dd.dictionaryRepresentation(forAuxiliaryDataType: &type), let type { CGImageDestinationAddAuxiliaryDataInfo(dst, type, rep as CFDictionary) }
+    CGImageDestinationFinalize(dst)
+    verifier(Compresseur.contenu(src).contains("depth"), "(photo d'essai avec une profondeur)")
+    let avantO = Atelier.octets(src), apresO = try Compresseur.encoderPhoto(src, q: 70, cote: 0, octets: avantO, sortie: sortie)
+    verifier(apresO < avantO && Compresseur.contenu(sortie).contains("depth"), "plus légère, et la profondeur du portrait est gardée")
+    verifier((try? Compresseur.verifier(photo: sortie, original: src, cote: 0)) != nil, "le contrôle l'accepte")
+    let nu = D.appendingPathComponent("nu.heic"), dn = CGImageDestinationCreateWithURL(nu as CFURL, "public.heic" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dn, im, nil); CGImageDestinationFinalize(dn)
+    verifier((try? Compresseur.verifier(photo: nu, original: src, cote: 0)) == nil, "sans la profondeur, le contrôle refuse")
+    _ = try Compresseur.encoderPhoto(src, q: 60, cote: 2560, octets: avantO, sortie: sortie)
+    verifier((try? Compresseur.verifier(photo: sortie, original: src, cote: 2560)) != nil && Compresseur.dimensions(sortie)?.0 == 2560, "réduite à la bonne taille")
+    let bon = Compresseur.ressemblance(im, im), autre = Compresseur.ressemblance(im, ElementDemo.creer(9, graine: 8, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche()).image(4032)!)
+    print("       (mesuré : \(Int(bon)) et \(Int(autre)))")
+    verifier(bon > 99.9 && autre < bon - 3 && Compresseur.note(bon).niveau == 0, "la qualité mesurée distingue l'original d'une autre image")
+
+    titre("Compresser une vidéo")
+    let v = D.appendingPathComponent("v.mov"), v2 = D.appendingPathComponent("v2.mov")
+    let e = try AVAssetWriter(outputURL: v, fileType: .mov)
+    let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1920, AVVideoHeightKey: 1080, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000]])
+    let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1920, kCVPixelBufferHeightKey as String: 1080])
+    e.add(x); e.startWriting(); e.startSession(atSourceTime: .zero)
+    for k in 0..<45 {
+        while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+        var t: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, ad.pixelBufferPool!, &t)
+        CVPixelBufferLockBaseAddress(t!, [])
+        let g = CGContext(data: CVPixelBufferGetBaseAddress(t!), width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(t!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        g.setFillColor(CGColor(red: 0.1, green: Double(k) / 45, blue: 0.6, alpha: 1)); g.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        g.setFillColor(.white); g.fill(CGRect(x: k * 30, y: 400, width: 200, height: 200))
+        CVPixelBufferUnlockBaseAddress(t!, [])
+        ad.append(t!, withPresentationTime: CMTime(value: Int64(k), timescale: 30))
+    }
+    x.markAsFinished(); await e.finishWriting()
+    try await Compresseur.encoderVideo(v, q: 50, cote: 1280, sortie: v2, avance: { _ in })
+    let i2 = try await Compresseur.infos(v2)
+    verifier(i2.l == 1280 && abs(i2.duree - 1.5) < 0.1, "réduite en 720p, durée entière, toutes les images relues")
+    let coupee = AVURLAsset(url: v2)
+    verifier((try? await Compresseur.verifier(video: v2, original: coupee, images: 200, son: false)) == nil, "des images manquent : refusée")
+
+    titre("Démonstration")
+    verifier(Stockage.dossier.path.contains("PhotoSort-demo"), "les essais n'écrivent pas dans les vrais choix")
+}
+
+Task { @MainActor in
+    do { try await tout() } catch { rates += 1; print("  RATÉ \(error)") }
+    try? FileManager.default.removeItem(at: D)
+    print("\n\(faits) vérifications, \(rates) ratée\(rates > 1 ? "s" : "")")
+    exit(rates == 0 ? 0 : 1)
+}
+RunLoop.main.run()

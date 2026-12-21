@@ -1,0 +1,62 @@
+PHOTO SORT 3
+============
+
+Rangez votre photothèque : garder, supprimer ou compresser, avec des suggestions faites sur votre Mac.
+Rien ne quitte votre Mac, et rien ne change dans Photos sans votre accord.
+
+
+ACCUEIL
+-------
+Photo Sort s'ouvre sur l'accueil : ce qui reste, photos ou vidéos, l'ordre, puis quoi trier : tout, les suggestions,
+un type, un album, une année ou un mois. Pendant le tri, Échap ou la flèche de retour y ramène (aussi Maj-Cmd-H).
+
+
+TRIER
+-----
+Flèche gauche    supprimer        ou glissez la photo à gauche, ou balayez à deux doigts
+Flèche droite    garder           ou glissez-la à droite
+Flèche bas       compresser       ou glissez-la vers le bas
+Flèche haut, Cmd-Z   annuler      aussi loin que vous voulez
+Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vidéo, Espace : lecture ou pause
+F favori    A ajouter à un album    C comparer avec une semblable    I infos    L lire une Live Photo    M son
+
+Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
+Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
+Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
+
+
+SUGGESTIONS
+-----------
+Photo Sort parcourt vos photos en arrière-plan et prépare :
+  Doublons             deux fois la même image ; le meilleur exemplaire reste
+  Photos semblables    prises en 10 minutes ; la meilleure est proposée (visages, netteté, favoris d'abord)
+  Floues ou sombres, papiers, captures d'écran, objets, vidéos très courtes
+  Comme celles que vous jetez, après environ 60 photos gardées et 60 supprimées
+Tout est déjà coché : décochez ce que vous gardez, puis validez. Les favoris ne sont jamais proposés.
+
+
+LIBÉRER DE LA PLACE SANS SUPPRIMER
+----------------------------------
+  Live Photos           garder l'image, retirer l'animation
+  Éléments retouchés    retirer l'original caché que Photos conserve
+  Vidéos                alléger les grosses vidéos
+  RAW + JPEG            ne garder qu'un des deux fichiers
+
+
+REVUE
+-----
+Vos décisions attendent dans la revue, où tout peut encore changer.
+Supprimer     votre Mac demande de confirmer. Tout reste 30 jours dans Photos > Supprimés récemment. Avec Photos iCloud,
+              cela part aussi de l'iPhone ; dans une photothèque partagée, pour tout le monde.
+Compresser    votre Mac prépare les versions plus légères pendant que vous triez, les contrôle, puis demande avant
+              de remplacer. Date, lieu, albums, favori, nom, HDR et profondeur des portraits sont gardés.
+              Photo Sort dit ce qui ne l'est pas : noms des personnes (Photos les reconnaît à nouveau), annulation
+              d'une retouche, son spatial. Légendes et mots-clés sont gardés à partir de macOS 27.
+La place revient quand « Supprimés récemment » est vidé, automatiquement après 30 jours.
+
+
+EN CAS DE PROBLÈME
+------------------
+Seules quelques photos apparaissent    Réglages Système > Confidentialité et sécurité > Photos > Photo Sort > Accès complet.
+Une photo reste floue                  vérifiez la connexion Internet.
+Vos décisions sont copiées chaque jour (Réglages > Vos données). Photos masquées et albums partagés ne sont jamais touchés.
