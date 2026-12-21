@@ -10,7 +10,8 @@ A Mac app to clean up your Apple Photos library. You see your photos one at a ti
 
 It can also:
 
-- find duplicates, similar shots, blurry photos and old screenshots
+- find duplicates, similar shots, blurry photos, old screenshots, handwritten notes and photos of slides
+- select several similar photos and keep or delete them together
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
 - sort just one year, one album, one type of photo, or start with the biggest files
 
@@ -50,10 +51,12 @@ This runs the tests and puts the app in your Applications folder. macOS may ask 
 | → | Keep |
 | ↓ | Compress |
 | ↑ or ⌘Z | Undo |
+| R / J | For RAW + JPEG photos: keep only the RAW, or only the JPEG |
 | Space | Zoom, or play a video |
 | F | Favorite |
 | A | Add to an album |
 | C | Compare with a similar photo |
+| S | Select the similar photos |
 | I | Info |
 | Esc | Back to the home page |
 

@@ -18,10 +18,10 @@ final class ElementDemo: PHAsset, @unchecked Sendable {
         return e
     }
 
+    override var localIdentifier: String { _id }
     // PHAsset compare un identifiant interne qu'une fausse photo n'a pas : sans ceci, la démonstration s'arrête net
     override func isEqual(_ o: Any?) -> Bool { (o as? ElementDemo)?._id == _id }
     override var hash: Int { _id.hashValue }
-    override var localIdentifier: String { _id }
     override var creationDate: Date? { _date }
     override var modificationDate: Date? { _date }
     override var mediaType: PHAssetMediaType { _video ? .video : .image }

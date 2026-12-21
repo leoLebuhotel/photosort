@@ -217,6 +217,7 @@ final class Bibliotheque {
         case let .mois(a, m): return l.mois.first { $0.annee == a && $0.mois == m }?.ids ?? []
         case let .album(id): return l.albums.first { $0.id == id }?.ids ?? []
         case let .type(t): return l.types.first { $0.id == t }?.ids ?? []
+        case .suggestion: return []                    // c'est l'analyse qui les connaît
         }
     }
 
@@ -227,6 +228,7 @@ final class Bibliotheque {
         case let .mois(a, m): return Format.mois(a, m)
         case let .album(id): return l.albums.first { $0.id == id }?.nom ?? String(localized: "Album")
         case let .type(t): return l.types.first { $0.id == t }?.titre ?? ""
+        case let .suggestion(r): return r.titre
         case .gardees: return String(localized: "Already Kept")
         case .ceJour: return String(localized: "On This Day")
         }

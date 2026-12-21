@@ -28,21 +28,24 @@ struct PhotoSortApp: App {
 
 /// Ce que l'on peut faire sur la photo affichée : au clavier, à la souris, dans les menus.
 enum Action: String, CaseIterable, Identifiable {
-    case jeter, garder, compresser, favori, album, zoom, comparer, infos, live, lecture, son
+    case jeter, garder, compresser, raw, jpeg, favori, album, zoom, comparer, semblables, infos, live, lecture, son
     var id: String { rawValue }
 
     /// Celles dont on peut changer la touche dans les réglages (les flèches ne changent pas).
-    static let reglables: [Action] = [.favori, .album, .zoom, .comparer, .infos, .live, .son]
+    static let reglables: [Action] = [.raw, .jpeg, .favori, .album, .zoom, .comparer, .semblables, .infos, .live, .son]
 
     var titre: String {
         switch self {
         case .jeter: return String(localized: "Delete")
         case .garder: return String(localized: "Keep")
         case .compresser: return String(localized: "Compress")
+        case .raw: return String(localized: "Keep Only the RAW")
+        case .jpeg: return String(localized: "Keep Only the JPEG")
         case .favori: return String(localized: "Favorite")
         case .album: return String(localized: "Add to Album")
         case .zoom: return String(localized: "Zoom")
         case .comparer: return String(localized: "Compare with a Similar Photo")
+        case .semblables: return String(localized: "Select Similar Photos")
         case .infos: return String(localized: "Show Info")
         case .live: return String(localized: "Play Live Photo")
         case .lecture: return String(localized: "Play or Pause")
@@ -52,10 +55,13 @@ enum Action: String, CaseIterable, Identifiable {
 
     var parDefaut: String {
         switch self {
+        case .raw: return "r"
+        case .jpeg: return "j"
         case .favori: return "f"
         case .album: return "a"
         case .zoom: return "z"
         case .comparer: return "c"
+        case .semblables: return "s"
         case .infos: return "i"
         case .live: return "l"
         case .son: return "m"
@@ -113,12 +119,15 @@ struct Menus: Commands {
             action(.garder, .rightArrow)
             action(.jeter, .delete)
             action(.compresser, "k")
+            action(.raw, "r")
+            action(.jpeg, "j")
             Divider()
             action(.favori, "l")
             action(.album, "a", [.command, .shift])
             Divider()
             action(.zoom, "=")
             action(.comparer, "d")
+            action(.semblables, "d", [.command, .shift])
             action(.infos, "i")
         }
         CommandGroup(replacing: .help) {

@@ -22,6 +22,7 @@ struct Mesures: Codable {
     var u = false                       // photo pratique, sans intérêt esthétique (macOS 15)
     var t = 0                           // nombre de lettres lues
     var b = 0                           // codes-barres
+    var f: Double?                      // confiance de lecture du texte, 0…1 : haute sur l'imprimé, basse sur l'écriture à la main
     var v: [Visage] = []
     var s: [String: Double] = [:]       // sujets reconnus
 
@@ -32,6 +33,15 @@ struct Mesures: Codable {
     }
 
     func sujet(_ l: String...) -> Double { l.map { s[$0] ?? 0 }.max() ?? 0 }
+    /// Écriture à la main : reconnue nettement, ou un peu et avec un texte difficile à lire.
+    var manuscrit: Bool { let m = sujet("handwriting"); return m > 0.3 || (m > 0.15 && t > 0 && (f ?? 1) < 0.75) }
+    /// Le cas douteux où la confiance de lecture manque (analyse d'avant cette mesure).
+    var manuscritDouteux: Bool { let m = sujet("handwriting"); return m > 0.15 && m <= 0.3 && t > 0 && f == nil }
+    /// Une diapo, un tableau ou un écran pris en photo, avec du texte dessus.
+    var diapo: Bool { t > 20 && sujet("whiteboard", "chalkboard", "flipchart", "computer_monitor", "television", "conference", "classroom", "auditorium", "chart", "diagram") > 0.3 }
+    /// Floue sans discussion. Un ciel ou un mur uni peut l'être aussi : on montre, on ne coche pas d'office.
+    var tresFloue: Bool { (n ?? 100) < 8 }
+
     var texte: Bool { sujet("document", "printed_page", "screenshot", "chart", "receipt", "handwriting") > 0.5 || t > 200 }
 }
 

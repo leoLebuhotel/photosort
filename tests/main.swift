@@ -140,10 +140,22 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier(su[.floue] == ["floue"] && !appris, "seulement la floue : ni favorite, ni déjà gardée, ni membre d'un groupe")
     verifier(su[.capture] == ["vieille"], "une capture d'écran récente n'est pas proposée")
 
+    var lettre = Mesures(n: 30, l: 0.5, c: 0.2, e: 0.3); lettre.s = ["handwriting": 0.2]; lettre.t = 80; lettre.f = 0.6
+    var imprime = lettre; imprime.f = 0.95
+    var diapo = Mesures(n: 30, l: 0.5, c: 0.2, e: 0.3); diapo.s = ["television": 0.5]; diapo.t = 60
+    verifier(lettre.manuscrit && !imprime.manuscrit, "un texte difficile à lire tranche : écrit à la main, ou imprimé")
+    verifier(diapo.diapo && !lettre.diapo && Predicteur.nature(diapo) == .diapo, "une diapo prise en photo est reconnue")
+    var vieuxCalcul = lettre; vieuxCalcul.f = nil
+    verifier(vieuxCalcul.manuscritDouteux && !lettre.manuscritDouteux, "seules les photos douteuses sont relues")
+    let (sn, pn, _) = Suggestions.calculer([.init(id: "lettre", m: lettre, v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-400 * 86400), capture: false, protege: false, garde: false),
+                                            .init(id: "protegee", m: lettre, v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-400 * 86400), capture: false, protege: true, garde: false)], exclus: [], base: b2)
+    verifier(sn[.manuscrit] == ["lettre"] && pn["lettre"]! <= Predicteur.seuil, "une lettre est montrée, pas cochée d'avance, et jamais si elle est protégée")
+
     titre("Place prise")
     let T = PHAssetResourceType.self
     let f = Fiche([(T.photo.rawValue, 3_000, false), (T.pairedVideo.rawValue, 2_000, false), (T.fullSizePhoto.rawValue, 4_000, false), (T.fullSizePairedVideo.rawValue, 1_500, false), (T.adjustmentData.rawValue, 10, false)], video: false)
     verifier(f.total == 10_510 && f.live == 1_500 && f.cache == 5_010, "Live Photo retouchée : animation et original caché")
+    verifier(f.animations == 3_500 && f.octets(.photo, .fullSizePhoto) == 7_000, "une Live Photo retouchée a deux animations : les deux partent")
     let w = Fiche([(T.photo.rawValue, 14_000, false), (T.alternatePhoto.rawValue, 33_000, true)], video: false)
     verifier(w.raw == 33_000 && w.jpeg == 14_000 && w.cache == 0, "RAW + JPEG")
     verifier(Compresseur.estimer(a, Reglage(qualite: 100, cote: 0, garde: .jpeg), w) == 14_000, "ne garder que le JPEG")
@@ -168,6 +180,22 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier((try? Compresseur.verifier(photo: nu, original: src, cote: 0)) == nil, "sans la profondeur, le contrôle refuse")
     _ = try Compresseur.encoderPhoto(src, q: 60, cote: 2560, octets: avantO, sortie: sortie)
     verifier((try? Compresseur.verifier(photo: sortie, original: src, cote: 2560)) != nil && Compresseur.dimensions(sortie)?.0 == 2560, "réduite à la bonne taille")
+    // date, lieu, appareil, légende, et des réglages Lightroom que l'encodeur d'Apple oublie de lui-même
+    let riche = D.appendingPathComponent("riche.jpg"), md = CGImageMetadataCreateMutable()
+    CGImageMetadataRegisterNamespaceForPrefix(md, "http://ns.adobe.com/camera-raw-settings/1.0/" as CFString, "crs" as CFString, nil)
+    CGImageMetadataSetValueWithPath(md, nil, "crs:Exposure2012" as CFString, "+0.35" as CFString)
+    CGImageMetadataSetValueWithPath(md, nil, "xmp:Rating" as CFString, "4" as CFString)
+    let p0: [CFString: Any] = [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true, kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:01 10:20:30", kCGImagePropertyExifLensModel: "Essai 28mm"],
+                               kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.85, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 2.35, kCGImagePropertyGPSLongitudeRef: "E"],
+                               kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Essai", kCGImagePropertyTIFFModel: "Un"], kCGImageDestinationLossyCompressionQuality: 0.95]
+    let brut = D.appendingPathComponent("brut.jpg"), dr = CGImageDestinationCreateWithURL(brut as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dr, im, p0.filter { $0.key != kCGImageDestinationMetadata && $0.key != kCGImageDestinationMergeMetadata } as CFDictionary); CGImageDestinationFinalize(dr)
+    let sr = CGImageSourceCreateWithURL(brut as CFURL, nil)!, dj = CGImageDestinationCreateWithURL(riche as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationCopyImageSource(dj, sr, [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true] as CFDictionary, nil)
+    verifier(Compresseur.metadonnees(riche).keys.contains("XMP.crs:Exposure2012") && Compresseur.metadonnees(riche)["GPS.Latitude"] != nil, "(photo d'essai avec date, lieu et réglages)")
+    _ = try Compresseur.encoderPhoto(riche, q: 70, cote: 0, octets: Atelier.octets(riche), sortie: sortie)
+    verifier(Compresseur.informationsPerdues(sortie, riche).isEmpty && (try? Compresseur.verifier(photo: sortie, original: riche, cote: 0)) != nil, "toutes les informations suivent, réglages Lightroom compris")
+    verifier((try? Compresseur.verifier(photo: nu, original: riche, cote: 0)) == nil, "sans la date ni le lieu, le contrôle refuse")
     let bon = Compresseur.ressemblance(im, im), autre = Compresseur.ressemblance(im, ElementDemo.creer(9, graine: 8, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche()).image(4032)!)
     print("       (mesuré : \(Int(bon)) et \(Int(autre)))")
     verifier(bon > 99.9 && autre < bon - 3 && Compresseur.note(bon).niveau == 0, "la qualité mesurée distingue l'original d'une autre image")

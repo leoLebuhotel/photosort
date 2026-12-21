@@ -46,7 +46,7 @@ struct Revue: View {
                 Text(r.titre).font(.headline)
                 Text(r.detail).font(.callout).foregroundStyle(.secondary)
                 ForEach(r.problemes.prefix(8), id: \.self) { Text($0).font(.callout) }
-                if r.problemes.count > 8 { Text("And \(Format.nombre(r.problemes.count - 8)) more, listed in History.").font(.callout).foregroundStyle(.secondary) }
+                if r.problemes.count > 8 { Text("And \(Format.nombre(r.problemes.count - 8)) more.").font(.callout).foregroundStyle(.secondary) }
             }
             Spacer()
             Button("Dismiss") { resultat = nil }

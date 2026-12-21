@@ -10,7 +10,8 @@ Une app Mac pour faire le ménage dans sa photothèque Apple Photos. Les photos 
 
 Elle peut aussi :
 
-- trouver les doublons, les photos semblables, les floues et les vieilles captures d'écran
+- trouver les doublons, les photos semblables, les floues, les vieilles captures d'écran, les notes manuscrites et les photos de diapos
+- choisir plusieurs photos semblables pour les garder ou les supprimer ensemble
 - compresser les grosses vidéos, retirer l'animation des Live Photos, ou ne garder que le RAW ou le JPEG quand il y a les deux
 - trier seulement une année, un album ou un type de photo, ou commencer par les fichiers les plus lourds
 
@@ -50,10 +51,12 @@ cd photosort
 | → | Garder |
 | ↓ | Compresser |
 | ↑ ou ⌘Z | Annuler |
+| R / J | Photos RAW + JPEG : ne garder que le RAW, ou que le JPEG |
 | Espace | Zoomer, ou lire une vidéo |
 | F | Favori |
 | A | Ajouter à un album |
 | C | Comparer avec une photo semblable |
+| S | Choisir les photos semblables |
 | I | Infos |
 | Échap | Retour à l'accueil |
 

@@ -25,7 +25,10 @@ enum Regard {
             let txt = VNRecognizeTextRequest()
             txt.recognitionLanguages = ["fr-FR", "en-US"]
             try? h.perform([txt])
-            m.t = (txt.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ").count
+            let lignes = (txt.results ?? []).compactMap { $0.topCandidates(1).first }
+            m.t = lignes.map(\.string).joined(separator: " ").count
+            let lettres = lignes.reduce(0) { $0 + $1.string.count }
+            m.f = lettres == 0 ? 0 : (lignes.reduce(0) { $0 + Double($1.confidence) * Double($1.string.count) } / Double(lettres) * 100).rounded() / 100
         }
         if #available(macOS 15, *) {
             let e = VNCalculateImageAestheticsScoresRequest()

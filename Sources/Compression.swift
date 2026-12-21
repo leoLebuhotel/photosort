@@ -1,6 +1,6 @@
 // Compression : photos en HEIC, vidéos en HEVC, sur le Mac (encodeur matériel d'Apple).
 // Curseur : 100 = l'original intact, 0 = le plus compressé ; jamais plus lourd que l'original.
-// Chaque résultat est relu avant d'être proposé : dimensions, profondeur des portraits, HDR, durée de chaque piste, toutes les images.
+// Chaque résultat est relu avant d'être proposé : dimensions, métadonnées, profondeur des portraits, HDR, durée de chaque piste, toutes les images.
 // Au moindre manque, l'élément est refusé et l'original reste.
 import Accelerate
 import AVFoundation
@@ -80,6 +80,12 @@ enum Compresseur {
     /// Taille prévue de l'élément entier, animation comprise.
     static func estimer(_ a: PHAsset, _ r: Reglage, _ f: Fiche) -> Int64 {
         if let g = r.garde { return f.raw > 0 && f.jpeg > 0 ? (g == .raw ? f.raw : f.jpeg) : f.total }
+        if gardeRetouche(a, r) {
+            let anime = r.sansLive == true ? 0 : f.animations
+            if r.estIntact { return f.total - f.animations + anime }
+            let i = f.octets(.photo), j = f.octets(.fullSizePhoto)
+            return min(f.total, estimerPhoto(a, r.qualite, 0, octets: i) + estimerPhoto(a, r.qualite, 0, octets: j) + max(0, f.total - i - j - f.animations) + anime)
+        }
         let live = r.sansLive == true ? 0 : f.live
         if r.estIntact { return f.total - f.cache - f.live + live }
         if a.mediaType == .video { return min(f.total, estimerVideo(infosApprox(a, f), r.qualite, r.cote)) }
@@ -87,19 +93,26 @@ enum Compresseur {
         return min(f.total, estimerPhoto(a, r.qualite, r.cote, octets: image) + live)
     }
 
-    /// Les réglages tout prêts, en un clic. Par défaut, on ne baisse pas la qualité d'une vidéo 1080p ou moins ;
-    /// un réglage de l'app (« Offer compression for 1080p videos ») le permet.
-    static func presets(_ a: PHAsset, petites: Bool = UserDefaults.standard.bool(forKey: "compresser1080")) -> [Preset] {
-        let grand = max(a.pixelWidth, a.pixelHeight), petit = min(a.pixelWidth, a.pixelHeight)
+    /// La retouche reste-t-elle réglable ? L'original, l'image retouchée et les réglages sont alors gardés tous les trois.
+    /// Toujours pour une Live Photo que l'on rend fixe, et pour un portrait : sinon son flou serait figé.
+    static func gardeRetouche(_ a: PHAsset, _ r: Reglage) -> Bool {
+        guard a.mediaType == .image, a.hasAdjustments, r.garde == nil else { return false }
+        return r.estIntact ? r.sansLive == true : a.mediaSubtypes.contains(.photoDepthEffect)
+    }
+
+    /// Vidéos : quatre réglages, de la meilleure image à la plus légère. Côté 0 : la taille d'origine.
+    static let reglagesVideo = [Reglage(qualite: 70, cote: 0), Reglage(qualite: 70, cote: 1920), Reglage(qualite: 60, cote: 0), Reglage(qualite: 60, cote: 1920)]
+
+    static func titreVideo(_ r: Reglage) -> String { r.cote == 0 ? String(localized: "Original \(r.qualite)") : "\(r.cote >= 1920 ? "1080p" : "720p") \(r.qualite)" }
+
+    /// Les réglages tout prêts, en un clic. Une vidéo déjà en 1080p ou moins ne garde que ceux à sa taille : les autres seraient les mêmes.
+    static func presets(_ a: PHAsset) -> [Preset] {
+        let grand = max(a.pixelWidth, a.pixelHeight)
         if a.mediaType == .video {
-            let nom = grand >= 3840 ? "4K" : "\(petit)p"
-            if grand <= 1920 {
-                return petites ? [Preset(titre: String(localized: "Balanced"), detail: nom, reglage: Reglage(qualite: 60, cote: 0)),
-                                  Preset(titre: String(localized: "Smallest"), detail: nom, reglage: Reglage(qualite: 40, cote: 0))] : []
+            return reglagesVideo.filter { $0.cote < grand }.map { r in
+                let e = r.cote > 0 ? Double(r.cote) / Double(max(1, grand)) : 1
+                return Preset(titre: titreVideo(r), detail: "\(Int((Double(a.pixelWidth) * e).rounded())) × \(Int((Double(a.pixelHeight) * e).rounded()))", reglage: r)
             }
-            return [Preset(titre: String(localized: "Best Quality"), detail: nom, reglage: Reglage(qualite: 50, cote: 0)),
-                    Preset(titre: String(localized: "Balanced"), detail: "1080p", reglage: Reglage(qualite: 75, cote: 1920)),
-                    Preset(titre: String(localized: "Smallest"), detail: "1080p", reglage: Reglage(qualite: 50, cote: 1920))]
         }
         return [Preset(titre: String(localized: "Best Quality"), detail: String(localized: "Every pixel"), reglage: Reglage(qualite: 85, cote: 0)),
                 Preset(titre: String(localized: "Balanced"), detail: String(localized: "Every pixel"), reglage: Reglage(qualite: 70, cote: 0)),
@@ -107,13 +120,16 @@ enum Compresseur {
     }
 
     /// Ce qui ne suivra pas, dit avant de valider.
-    static func pertes(_ a: PHAsset, _ r: Reglage, _ f: Fiche) -> [String] {
+    /// `style`, `appareil` : lus dans le fichier, une fois téléchargé.
+    static func pertes(_ a: PHAsset, _ r: Reglage, _ f: Fiche, style: Bool = false, appareil: String? = nil) -> [String] {
         var l: [String] = []
         if let g = r.garde {
             l.append(g == .jpeg ? String(localized: "The RAW file (\(Format.taille(f.raw)))") : String(localized: "The JPEG file (\(Format.taille(f.jpeg)))"))
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.taille(f.raw)))")) }
-        if f.cache > 0 { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
-        if r.sansLive == true && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
+        if f.cache > 0 && !gardeRetouche(a, r) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
+        if (r.sansLive == true || r.garde != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
+        if !r.estIntact && (style || r.sansStyle == true) && !gardeRetouche(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
+        if !r.estIntact, let appareil { l.append(String(localized: "Technical notes only the camera maker can read (\(appareil))")) }
         if a.mediaType == .video && !r.estIntact { l.append(String(localized: "Spatial audio, which becomes stereo")) }
         if !PhotosRecent.ecritTextes { l.append(String(localized: "Captions and keywords typed in Photos")) }
         return l
@@ -208,6 +224,35 @@ enum Compresseur {
         }
     }
 
+    /// Un fichier d'une photo retouchée, à remettre tel quel ou compressé.
+    struct Piece: Codable, Equatable {
+        let genre: Int              // PHAssetResourceType
+        var fichier: URL
+        var nom: String
+    }
+
+    /// Tous les fichiers d'une photo retouchée : original, image retouchée, réglages, et animations si on les garde.
+    static func telechargerRetouche(_ a: PHAsset, sansLive: Bool, avance: @escaping @Sendable (Double) -> Void) async throws -> [Piece] {
+        var genres: [PHAssetResourceType] = [.photo, .fullSizePhoto, .adjustmentData, .adjustmentBasePhoto]
+        if !sansLive { genres += [.pairedVideo, .fullSizePairedVideo, .adjustmentBasePairedVideo] }
+        let res = PHAssetResource.assetResources(for: a), l = genres.compactMap { g in res.first { $0.type == g } }
+        guard [.photo, .fullSizePhoto, .adjustmentData].allSatisfy({ g in l.contains { $0.type == g } }), !res.contains(where: { $0.type == .alternatePhoto }) else {
+            throw ErreurCompression.message(String(localized: "Its edits couldn't be kept, so it was left untouched."))
+        }
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var p: [Piece] = []
+        do {
+            for (k, r) in l.enumerated() {
+                let ext = (r.originalFilename as NSString).pathExtension
+                let f = d.appendingPathComponent("\(r.type.rawValue).\(ext.isEmpty ? "dat" : ext)")
+                try await ecrire(r, f) { avance((Double(k) + $0) / Double(l.count)) }
+                p.append(Piece(genre: r.type.rawValue, fichier: f, nom: r.originalFilename))
+            }
+        } catch { try? FileManager.default.removeItem(at: d); throw error }
+        return p
+    }
+
     static func nettoyer(_ s: Sources) {
         try? FileManager.default.removeItem(at: s.principal.deletingLastPathComponent())
     }
@@ -231,6 +276,48 @@ enum Compresseur {
         var r = Set(auxiliaires.filter { CGImageSourceCopyAuxiliaryDataInfoAtIndex(s, i, $0.1) != nil }.map(\.0))
         if CGImageSourceCopyAuxiliaryDataInfoAtIndex(s, i, kCGImageAuxiliaryDataTypeHDRGainMap) != nil { r.insert("HDR") }
         if #available(macOS 15, *), CGImageSourceCopyAuxiliaryDataInfoAtIndex(s, i, kCGImageAuxiliaryDataTypeISOGainMap) != nil { r.insert("HDR") }
+        if aStyle(s) { r.insert("style") }
+        return r
+    }
+
+    /// Style photographique réglable (iPhone 16 et plus récents). ImageIO sait qu'il est là, mais ne sait pas le recopier.
+    private static func aStyle(_ s: CGImageSource) -> Bool {
+        guard let p = CGImageSourceCopyProperties(s, nil) as? [CFString: Any], let c = p[kCGImagePropertyFileContentsDictionary] as? [CFString: Any],
+              let images = c[kCGImagePropertyImages] as? [[CFString: Any]] else { return false }
+        return images.contains { i in (i[kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []).contains { ($0[kCGImagePropertyAuxiliaryDataType] as? String ?? "").contains("photo:metadata:styles") } }
+    }
+
+    /// Marque de l'appareil, si le fichier contient des notes que seul son fabricant sait lire (jamais Apple : les siennes suivent).
+    static func notesAppareil(_ f: URL) -> String? {
+        guard let s = CGImageSourceCreateWithURL(f as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, CGImageSourceGetPrimaryImageIndex(s), nil) as? [CFString: Any],
+              let m = (p[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFMake] as? String, m != "Apple", !m.isEmpty,
+              let d = try? Data(contentsOf: f, options: .mappedIfSafe), (CGImageSourceGetType(s) as String?) != nil else { return nil }
+        // l'étiquette MakerNote (0x927C, type 7), dans un sens ou dans l'autre
+        let debut = d.prefix(200_000)
+        guard debut.range(of: Data([0x92, 0x7C, 0x00, 0x07])) != nil || debut.range(of: Data([0x7C, 0x92, 0x07, 0x00])) != nil else { return nil }
+        return m.trimmingCharacters(in: .whitespaces)
+    }
+
+    // MARK: - Métadonnées
+
+    /// Date, lieu, appareil, réglages, légende, mots-clés, personnes… : tout ce qu'ImageIO lit dans le fichier.
+    static func metadonnees(_ f: URL) -> [String: String] {
+        guard let s = CGImageSourceCreateWithURL(f as CFURL, nil) else { return [:] }
+        let i = CGImageSourceGetPrimaryImageIndex(s)
+        var r: [String: String] = [:]
+        let p = CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [String: Any] ?? [:]
+        func texte(_ x: Any) -> String {
+            if let n = x as? NSNumber { return String(format: "%.4g", n.doubleValue) }
+            if let l = x as? [Any] { return l.map(texte).joined(separator: ",") }
+            return String(describing: x).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for (nom, d) in [("Exif", kCGImagePropertyExifDictionary), ("GPS", kCGImagePropertyGPSDictionary), ("TIFF", kCGImagePropertyTIFFDictionary),
+                         ("IPTC", kCGImagePropertyIPTCDictionary), ("Apple", kCGImagePropertyMakerAppleDictionary)] {
+            for (k, x) in p[d as String] as? [String: Any] ?? [:] { let t = texte(x); if !t.isEmpty { r["\(nom).\(k)"] = t } }
+        }
+        if let md = CGImageSourceCopyMetadataAtIndex(s, i, nil) {
+            CGImageMetadataEnumerateTagsUsingBlock(md, nil, nil) { chemin, _ in r["XMP.\(chemin)"] = ""; return true }
+        }
         return r
     }
 
@@ -242,12 +329,16 @@ enum Compresseur {
     }
 
     /// Relit le résultat : même forme, tout ce qu'il y avait dans l'original, et une image qui s'ouvre.
-    static func verifier(photo f: URL, original: URL, cote: Int) throws {
+    /// `accepte` : ce que la personne a vu et accepté de perdre.
+    static func verifier(photo f: URL, original: URL, cote: Int, accepte: Set<String> = []) throws {
         guard let a = dimensions(original), let b = dimensions(f), vignette(f, 512) != nil else { throw ErreurCompression.message(String(localized: "The result can't be read.")) }
         let e = cote > 0 ? min(1, Double(cote) / Double(max(a.0, a.1))) : 1
         guard abs(Double(a.0) * e - Double(b.0)) <= 2, abs(Double(a.1) * e - Double(b.1)) <= 2 else { throw ErreurCompression.message(String(localized: "The result doesn't have the right size.")) }
-        let perdu = contenu(original).subtracting(contenu(f))
+        let perdu = contenu(original).subtracting(contenu(f)).subtracting(accepte)
+        if perdu.contains("style") { throw ErreurCompression.message(String(localized: "Its Photographic Style could no longer be changed, so it was left untouched. To accept that, choose Compress again.")) }
         guard perdu.isEmpty else { throw ErreurCompression.message(String(localized: "Something would be lost (\(perdu.sorted().joined(separator: ", "))), so it was left untouched.")) }
+        let infos = informationsPerdues(f, original).filter(essentielle) + change(metadonnees(original), metadonnees(f))
+        guard infos.isEmpty else { throw ErreurCompression.message(String(localized: "Some information would be lost (\(infos.prefix(4).joined(separator: ", "))), so it was left untouched.")) }
     }
 
     static func vignette(_ f: URL, _ cote: Int = 100_000) -> CGImage? {
@@ -319,7 +410,49 @@ enum Compresseur {
     static func encoderPhoto(_ src: URL, q: Int, cote: Int, octets: Int64, sortie: URL) throws -> Int64 {
         let h = try plafond(src, cote: cote, octets: octets), bas = qualiteHeic(0)
         let qualite = h >= qualiteHeic(100) ? qualiteHeic(q) : bas + (max(h, bas) - bas) * Double(q) / 100
-        return try heic(src, qualite: qualite, cote: cote, sortie: sortie)
+        try heic(src, qualite: qualite, cote: cote, sortie: sortie)
+        try completer(sortie, avec: src)
+        return Atelier.octets(sortie)
+    }
+
+    /// En encodant, ImageIO laisse de côté une partie des informations (réglages Lightroom, étiquettes, droits…) : on les remet, sans réencoder.
+    static func completer(_ f: URL, avec src: URL) throws {
+        guard !informationsPerdues(f, src).isEmpty, let o = CGImageSourceCreateWithURL(src as CFURL, nil), let s = CGImageSourceCreateWithURL(f as CFURL, nil),
+              let avant = CGImageSourceCopyMetadataAtIndex(o, CGImageSourceGetPrimaryImageIndex(o), nil), let type = CGImageSourceGetType(s) else { return }
+        let md = CGImageSourceCopyMetadataAtIndex(s, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) } ?? CGImageMetadataCreateMutable()
+        CGImageMetadataEnumerateTagsUsingBlock(avant, nil, nil) { chemin, tag in
+            if CGImageMetadataCopyTagWithPath(md, nil, chemin) == nil, let e = CGImageMetadataTagCopyNamespace(tag), let p = CGImageMetadataTagCopyPrefix(tag) {
+                CGImageMetadataRegisterNamespaceForPrefix(md, e, p, nil)
+                CGImageMetadataSetTagWithPath(md, nil, chemin, tag)
+            }
+            return true
+        }
+        let tmp = f.deletingLastPathComponent().appendingPathComponent("infos-" + f.lastPathComponent)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard let d = CGImageDestinationCreateWithURL(tmp as CFURL, type, 1, nil),
+              CGImageDestinationCopyImageSource(d, s, [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true] as CFDictionary, nil),
+              contenu(f).subtracting(contenu(tmp)).isEmpty, dimensions(tmp).map({ [$0.0, $0.1] }) == dimensions(f).map({ [$0.0, $0.1] }) else { return }     // mieux vaut l'image complète
+        _ = try FileManager.default.replaceItemAt(f, withItemAt: tmp)
+    }
+
+    /// Ce que l'original dit et que le résultat ne dit plus (hors détails du format de fichier).
+    static func informationsPerdues(_ f: URL, _ original: URL) -> [String] {
+        let b = metadonnees(f)
+        return metadonnees(original).keys.filter { b[$0] == nil && !techniques.contains($0) && !$0.hasPrefix("IPTC.Digital") }.sorted()
+    }
+
+    /// Propres au format du fichier, ou déjà dites ailleurs (la date IPTC est aussi dans Exif) : normal qu'elles changent en passant de JPEG à HEIC.
+    private static let techniques: Set<String> = ["XMP.iio:hasIIM", "IPTC.DateCreated", "IPTC.TimeCreated", "XMP.dc:format", "XMP.tiff:_YCbCrPositioning", "TIFF.TileWidth", "TIFF.TileLength"]
+
+    /// Sans celles-ci, le résultat est refusé : quand, où, avec quoi, par qui, ce que la personne a écrit, et les visages notés dans le fichier.
+    private static func essentielle(_ k: String) -> Bool {
+        ["Exif.", "GPS.", "TIFF.", "IPTC.", "Apple.", "XMP.dc:", "XMP.mwg-rs:", "XMP.xmp:Rating", "XMP.photoshop:", "XMP.Iptc4xmp"].contains { k.hasPrefix($0) } && !k.hasPrefix("XMP.photoshop:LabelColor")
+    }
+
+    /// Une date, un lieu ou un appareil qui aurait changé.
+    private static func change(_ a: [String: String], _ b: [String: String]) -> [String] {
+        ["Exif.DateTimeOriginal", "Exif.OffsetTimeOriginal", "Exif.SubsecTimeOriginal", "GPS.Latitude", "GPS.LatitudeRef", "GPS.Longitude", "GPS.LongitudeRef", "TIFF.Make", "TIFF.Model", "Exif.LensModel", "TIFF.Orientation", "Apple.17"]
+            .filter { a[$0] != nil && a[$0] != b[$0] }
     }
 
     /// Identifiant qui relie la photo d'une Live Photo à sa vidéo.

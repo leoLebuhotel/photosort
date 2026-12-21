@@ -1,4 +1,5 @@
 // Compresser une photo ou une vidéo : trois choix avec leur taille, un aperçu avant / après, et ce qui ne sera pas gardé.
+// Au clavier : ← → d'un choix à l'autre, 1 à 9 pour y aller droit, ↑ ↓ pour la qualité dans « Custom », A avant / après, C rideau, R ou J pour ne garder que le RAW ou le JPEG, P aperçu d'une vidéo, Entrée pour valider.
 // Le curseur est dans « Custom ». Photos : la qualité affichée est mesurée sur le résultat. Vidéos : pas de note, aucune mesure
 // simple n'est fiable (vérifié contre VMAF) ; on compare soi-même avant et après.
 import AVFoundation
@@ -12,6 +13,7 @@ struct PanneauCompression: View {
     @Environment(\.dismiss) private var fermer
     @State private var reglage = Reglage(qualite: 70, cote: 0)
     @State private var perso = false
+    @FocusState private var focus: Bool
     @State private var sources: Compresseur.Sources?
     @State private var telechargement: Double?
     @State private var erreur: String?
@@ -20,15 +22,22 @@ struct PanneauCompression: View {
     @State private var calcul = false
     @State private var avant: CGImage?
     @State private var apres: CGImage?
-    @State private var voirAvant = false
-    @State private var partage = ZoomPartage()
+    @State private var voir = VoirAvantApres.rideau
     @State private var essai: (avant: LecteurVideo, apres: LecteurVideo)?
     @State private var temporaire: URL?
+    @State private var style = false               // style photographique réglable, vu dans le fichier
+    @State private var appareil: String?           // notes propres au fabricant de l'appareil
 
     private var video: Bool { asset.mediaType == .video }
     private var fiche: Fiche { biblio.fiche(asset) }
     private var presets: [Preset] { Compresseur.presets(asset) }
     private var prevu: Int64 { octets ?? Compresseur.estimer(asset, reglage, fiche) }
+    /// Le style n'est abandonné que s'il a été affiché dans « Won't be kept ».
+    private var final: Reglage {
+        var r = reglage
+        if style && !r.estIntact && r.garde == nil && !Compresseur.gardeRetouche(asset, r) { r.sansStyle = true }
+        return r
+    }
     private var gain: Int64 { fiche.total - prevu }
 
     var body: some View {
@@ -38,7 +47,7 @@ struct PanneauCompression: View {
                 choix
                 if perso { detail }
                 resultat
-                let p = Compresseur.pertes(asset, reglage, fiche)
+                let p = Compresseur.pertes(asset, reglage, fiche, style: style, appareil: appareil)
                 if !p.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         Label("Won't be kept", systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.medium)).foregroundStyle(.orange)
@@ -46,17 +55,25 @@ struct PanneauCompression: View {
                     }
                 }
                 HStack {
-                    Text("Nothing changes until you confirm in Review.").font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if video && essai == nil { Text(perso ? "← → choose · ↑ ↓ quality · P preview · Return to confirm" : "← → choose · P preview · Return to confirm") }
+                        else { Text(perso ? "← → choose · ↑ ↓ quality · A before and after · Return to confirm" : "← → choose · A before and after · Return to confirm") }
+                        Text("Nothing changes until you confirm in Review.")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Cancel", role: .cancel) { fermer() }.keyboardShortcut(.cancelAction)
-                    Button("Compress") { fermer(); valider(reglage) }.keyboardShortcut(.defaultAction).disabled(gain < fiche.total / 20)
+                    Button(reglage.sansLive == true && reglage.estIntact ? "Make Still" : "Compress") { fermer(); valider(final) }.keyboardShortcut(.defaultAction).disabled(gain < fiche.total / 20)
                 }
             }
             .padding(20)
         }
         .frame(width: 720)
+        .focusable().focused($focus).focusEffectDisabled()
+        .onKeyPress(phases: [.down, .repeat], action: touche)
         .onAppear {
-            if let p = presets.dropFirst().first ?? presets.first { reglage = p.reglage }
+            DispatchQueue.main.async { focus = true }
+            if let p = video ? presets.first : presets.dropFirst().first ?? presets.first { reglage = p.reglage }
             else { reglage = Reglage(qualite: 70, cote: 0); perso = true }
         }
         .task { if !video { await preparer() } }
@@ -66,10 +83,31 @@ struct PanneauCompression: View {
             if let sources { Compresseur.nettoyer(sources) }
             if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
         }
-        .onKeyPress(characters: .init(charactersIn: "123a")) { k in
-            if k.characters == "a" { voirAvant.toggle() } else if let n = Int(k.characters), n <= presets.count { reglage = presets[n - 1].reglage }
-            return .handled
+    }
+
+    // MARK: - Au clavier
+
+    private func touche(_ k: KeyPress) -> KeyPress.Result {
+        guard k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        let maintenue = k.phase == .repeat       // ↓ encore enfoncée depuis le tri : elle ne doit rien changer ici
+        switch k.key {
+        case .leftArrow, .rightArrow: if !maintenue { aller(k.key == .leftArrow ? -1 : 1) }
+        case .upArrow, .downArrow: if perso { reglage.qualite = min(99, max(0, reglage.qualite + (k.key == .upArrow ? 5 : -5))) }
+        default:
+            if maintenue { return .ignored }
+            if k.characters.lowercased() == "a" { voir = voir == .avant ? .apres : .avant }
+            else if k.characters.lowercased() == "c" { voir = .rideau }
+            else if let g = ["r": Garde.raw, "j": .jpeg][k.characters.lowercased()], let o = options.first(where: { $0.reglage?.garde == g }) { prendre(o) }
+            else if k.characters.lowercased() == "p", video, essai == nil, !calcul { Task { await essayer() } }
+            else if let n = Int(k.characters), options.indices.contains(n - 1) { prendre(options[n - 1]) }
+            else { return .ignored }
         }
+        return .handled
+    }
+
+    private func aller(_ n: Int) {
+        let i = options.firstIndex { actif($0) } ?? 0
+        prendre(options[min(options.count - 1, max(0, i + n))])
     }
 
     // MARK: - Aperçu
@@ -77,15 +115,21 @@ struct PanneauCompression: View {
     private var image: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor)
-            if let essai { VueLecteur(l: voirAvant ? essai.avant : essai.apres).id(voirAvant) }
-            else if let im = voirAvant ? avant : (apres ?? avant) { VueZoom(image: im, partage: partage) }
+            if let essai, let a = essai.avant.lecteur, let b = essai.apres.lecteur {
+                AvantApres(paire: .videos(a, b, CGSize(width: asset.pixelWidth, height: asset.pixelHeight)), mode: voir)
+                    .onAppear { for l in [a, b] { l.seek(to: .zero); l.play() } }
+            }
+            else if let avant { AvantApres(paire: .images(avant, apres), mode: apres == nil ? .avant : voir) }
             else { VueImage(asset: asset).padding(12) }
             if let t = telechargement, t < 1 { JaugeICloud(progres: t) } else if calcul { ProgressView().padding(14).background(.regularMaterial, in: Circle()) }
         }
         .overlay(alignment: .bottom) {
             HStack {
                 if apres != nil || essai != nil {
-                    Picker("Show", selection: $voirAvant) { Text("Before").tag(true); Text("After").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize().help("Switch (A). Double-click the picture to zoom in.")
+                    Picker("Show", selection: $voir) {
+                        Text("Before").tag(VoirAvantApres.avant); Text("Curtain").tag(VoirAvantApres.rideau); Text("After").tag(VoirAvantApres.apres)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().help("Before or after (A), curtain (C). Double-click the picture to zoom in.")
                 } else if video {
                     Button("Preview 3 Seconds") { Task { await essayer() } }.disabled(calcul).help("Compresses a short piece to compare, and to get a precise size")
                 }
@@ -96,20 +140,35 @@ struct PanneauCompression: View {
 
     // MARK: - Réglages
 
-    private var choix: some View {
-        HStack(spacing: 10) {
-            ForEach(Array(presets.enumerated()), id: \.element.id) { _, p in
-                bouton(p.titre, p.detail, Compresseur.estimer(asset, p.reglage, fiche), !perso && egal(p.reglage)) { perso = false; reglage = p.reglage }
-            }
-            if fiche.raw > 0 && fiche.jpeg > 0 && !asset.hasAdjustments {
-                bouton(String(localized: "JPEG Only"), String(localized: "Untouched"), fiche.jpeg, reglage.garde == .jpeg) { perso = false; reglage = Reglage(qualite: 100, cote: 0, garde: .jpeg) }
-                bouton(String(localized: "RAW Only"), String(localized: "Untouched"), fiche.raw, reglage.garde == .raw) { perso = false; reglage = Reglage(qualite: 100, cote: 0, garde: .raw) }
-            }
-            bouton(String(localized: "Custom"), String(localized: "Your settings"), nil, perso) { perso = true; reglage.garde = nil; if reglage.qualite >= 100 { reglage.qualite = 70 } }
+    /// Un des choix côte à côte. Sans réglage : « Custom ».
+    private struct Option: Identifiable { let titre: String, detail: String; var octets: Int64?; var reglage: Reglage?; var id: String { titre } }
+
+    private var options: [Option] {
+        var l = presets.map { Option(titre: $0.titre, detail: $0.detail, octets: Compresseur.estimer(asset, $0.reglage, fiche), reglage: $0.reglage) }
+        if fiche.raw > 0 && fiche.jpeg > 0 && !asset.hasAdjustments {
+            l.append(Option(titre: String(localized: "JPEG Only"), detail: String(localized: "Untouched"), octets: fiche.jpeg, reglage: .seul(.jpeg)))
+            l.append(Option(titre: String(localized: "RAW Only"), detail: String(localized: "Untouched"), octets: fiche.raw, reglage: .seul(.raw)))
         }
+        if fiche.live > 0 && fiche.raw == 0 {
+            l.append(Option(titre: String(localized: "Still Photo"), detail: String(localized: "Picture untouched"), octets: Compresseur.estimer(asset, .fixe, fiche), reglage: .fixe))
+        }
+        l.append(Option(titre: String(localized: "Custom"), detail: String(localized: "Your settings")))
+        return l
     }
 
-    private func egal(_ r: Reglage) -> Bool { reglage.qualite == r.qualite && reglage.cote == r.cote && reglage.garde == r.garde }
+    private func actif(_ o: Option) -> Bool { o.reglage.map { !perso && egal($0) } ?? perso }
+
+    private func prendre(_ o: Option) {
+        perso = o.reglage == nil
+        if let r = o.reglage { reglage = r } else if reglage.estIntact { reglage = Reglage(qualite: 70, cote: 0) }
+        focus = true
+    }
+
+    private var choix: some View {
+        HStack(spacing: 10) { ForEach(options) { o in bouton(o.titre, o.detail, o.octets, actif(o)) { prendre(o) } } }
+    }
+
+    private func egal(_ r: Reglage) -> Bool { reglage.qualite == r.qualite && reglage.cote == r.cote && reglage.garde == r.garde && reglage.intact == r.intact }
 
     private func bouton(_ t: String, _ d: String, _ o: Int64?, _ actif: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -163,7 +222,7 @@ struct PanneauCompression: View {
             Spacer()
             if let erreur { Label(erreur, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(2) }
             else if gain < fiche.total / 20 { Text("Already small: nothing to gain").foregroundStyle(.secondary) }
-            else if reglage.garde != nil { Text("Picture unchanged") }
+            else if reglage.garde != nil || reglage.estIntact { Text("Picture unchanged") }
             else if video { Text(essai == nil ? "Preview to compare" : "Compare before and after").foregroundStyle(.secondary) }
             else if let note {
                 let n = Compresseur.note(note)
@@ -182,7 +241,9 @@ struct PanneauCompression: View {
             telechargement = nil
             if Task.isCancelled { return Compresseur.nettoyer(s) }
             sources = s
-            avant = await Task.detached(priority: .userInitiated) { Compresseur.vignette(s.principal) }.value
+            (avant, style, appareil) = await Task.detached(priority: .userInitiated) {
+                (Compresseur.vignette(s.principal), Compresseur.contenu(s.principal).contains("style"), Compresseur.notesAppareil(s.principal))
+            }.value
             await mesurer()
         } catch {
             telechargement = nil
@@ -216,7 +277,7 @@ struct PanneauCompression: View {
             if Task.isCancelled { try? FileManager.default.removeItem(at: f); return }
             if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
             temporaire = f
-            octets = s == nil ? nil : o + live
+            octets = s == nil || Compresseur.gardeRetouche(asset, r) ? nil : o + live        // retouche gardée : deux images, la taille reste estimée
             apres = im
             note = n
             erreur = nil
@@ -254,11 +315,6 @@ struct PanneauCompression: View {
             erreur = error.localizedDescription
         }
     }
-}
-
-private struct VueLecteur: View {
-    let l: LecteurVideo
-    var body: some View { if let p = l.lecteur { CoucheVideo(lecteur: p).onAppear { p.seek(to: .zero); p.play() } } }
 }
 
 extension AVMutableComposition {

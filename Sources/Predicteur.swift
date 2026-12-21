@@ -21,6 +21,9 @@ struct Predicteur {
         return r
     }
 
+    /// Reconnue pour ce qu'elle est, quoi qu'en pense le modèle. Elle n'est cochée d'avance que s'il pense aussi qu'on la jetterait.
+    static func nature(_ d: Mesures) -> Raison? { d.manuscrit ? .manuscrit : d.diapo ? .diapo : d.tresFloue && !d.texte ? .floue : nil }
+
     static func raison(_ d: Mesures) -> Raison {
         let lum = d.l ?? 0.5
         if d.texte { return .papier }

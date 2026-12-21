@@ -27,14 +27,27 @@ SORT
 ----
 Left arrow     delete             or drag the photo left, or swipe with two fingers
 Right arrow    keep               or drag it right
-Down arrow     compress           or drag it down
+Down arrow     compress           or drag it down; then left and right arrows to choose, Return to confirm
 Up arrow, Cmd-Z   undo            as far back as you like
+R or J         RAW + JPEG photo: keep only the RAW, or only the JPEG; the right arrow keeps both
 Space or Z     zoom               pinch or double-click also work; Space plays or pauses a video
-F favorite    A add to an album    C compare with a similar photo    I details    L play a Live Photo    M sound
+F favorite    A add to an album    C compare with a similar photo    S select the similar photos
+I details     L play a Live Photo  M sound
 
 You can change the letters in Settings (Cmd-comma). Every action is also in the Photo menu.
 The filter button chooses photos or videos, the order, the size, a year, and a goal such as 10 minutes.
+At the top, the trash shows the space and the number of items waiting to be deleted; click it to open Review.
+Similar photos, under the photo: click to select one, Shift-click for a series, S for all. They then follow your choice
+(keep or delete), and a single undo brings them back. The cross deletes one right away, without leaving the photo.
 You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
+
+
+COMPRESS
+--------
+Left, right    go from one setting to the next (or 1 to 9)    Up, down    the quality, in "Custom"
+A before or after    C curtain, drag it across the picture    Return      confirm
+Videos: Original 70, 1080p 70, Original 60, 1080p 60; P prepares a 3-second preview.
+Live Photo: "Still Photo" removes the motion and leaves the picture untouched.
 
 
 SUGGESTIONS
@@ -42,14 +55,15 @@ SUGGESTIONS
 Photo Sort looks through your photos in the background and prepares:
   Duplicates           the same picture twice; the best copy stays
   Similar Photos       taken within 10 minutes; the best one is proposed (faces, sharpness, favorites first)
-  Blurry or dark, papers, screenshots, objects, very short videos
+  Blurry or dark, handwriting, slides and screens, papers, screenshots, objects, very short videos
   Like what you delete, once you have kept and deleted about 60 photos
-Everything is already checked: uncheck what you want to keep, then confirm. Favorites are never suggested.
+The likely ones are already checked: uncheck what you want to keep, then confirm. Or choose "One by One" at the top
+to decide with the arrows, as when sorting. Favorites are never suggested.
 
 
 FREE UP SPACE WITHOUT DELETING
 ------------------------------
-  Live Photos     keep the picture, remove the motion
+  Live Photos     keep the picture, remove the motion; edits and portrait blur can still be changed
   Edited Items    remove the hidden original that Photos keeps
   Videos          make large videos smaller
   RAW + JPEG      keep only one of the two files
@@ -61,9 +75,11 @@ Your decisions wait in Review, and you can still change all of them there.
 Delete      your Mac asks you to confirm. Items stay 30 days in Photos > Recently Deleted. With iCloud Photos,
             they also go from your iPhone; in a Shared Library, they go for everyone.
 Compress    your Mac prepares the smaller versions while you keep sorting, checks them, then asks before
-            replacing the originals. Date, location, albums, favorite, name, HDR and Portrait depth are kept.
+            replacing the originals. Date, location, camera, albums, favorite, name, HDR and Portrait depth are kept.
+            An original is only deleted once its new version has been read back in Photos; if anything is missing, it stays.
             Photo Sort tells you what won't be: people's names (Photos recognizes them again), the ability to
-            undo an edit, spatial audio. Captions and keywords are kept on macOS 27 or newer.
+            undo an edit (except portraits and Live Photos made still), adjustable
+            Photographic Style, spatial audio. Captions and keywords are kept on macOS 27 or newer.
 Space comes back when Recently Deleted is emptied, automatically after 30 days.
 
 

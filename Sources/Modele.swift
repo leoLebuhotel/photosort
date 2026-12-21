@@ -17,15 +17,18 @@ struct Reglage: Codable, Hashable {
     var sansLive: Bool? = nil
     /// Image recopiée telle quelle : pour retirer seulement l'animation ou l'original caché d'une retouche.
     var intact: Bool? = nil
+    /// iPhone 16 et plus récents : le style photographique ne sera plus réglable, et la personne l'a vu avant de valider.
+    var sansStyle: Bool? = nil
 
     var estIntact: Bool { intact == true || qualite >= 100 }
     static let fixe = Reglage(qualite: 100, cote: 0, sansLive: true, intact: true)
+    static func seul(_ g: Garde) -> Reglage { Reglage(qualite: 100, cote: 0, garde: g) }
     static let sansOriginal = Reglage(qualite: 100, cote: 0, intact: true)
 }
 
 /// Pourquoi un élément est proposé à la suppression (nil dans la base : choisi à la main).
 enum Raison: String, Codable, CaseIterable, Identifiable {
-    case doublon, semblable, floue, papier, capture, objet, habitude, ecran, courte
+    case doublon, semblable, floue, manuscrit, diapo, papier, capture, objet, habitude, ecran, courte
     var id: String { rawValue }
 
     var titre: String {
@@ -33,6 +36,8 @@ enum Raison: String, Codable, CaseIterable, Identifiable {
         case .doublon: return String(localized: "Duplicates")
         case .semblable: return String(localized: "Similar photos")
         case .floue: return String(localized: "Blurry or dark")
+        case .manuscrit: return String(localized: "Handwriting")
+        case .diapo: return String(localized: "Slides, boards and screens")
         case .papier: return String(localized: "Papers and text")
         case .capture: return String(localized: "Screenshots")
         case .objet: return String(localized: "Objects and notes")
@@ -47,6 +52,8 @@ enum Raison: String, Codable, CaseIterable, Identifiable {
         case .doublon: return String(localized: "The same picture twice. The best copy stays.")
         case .semblable: return String(localized: "Taken minutes apart. Keep the best.")
         case .floue: return String(localized: "Out of focus, too dark or without a subject.")
+        case .manuscrit: return String(localized: "Notes and letters written by hand. Only the likely ones are checked.")
+        case .diapo: return String(localized: "Text on a screen or a board. Only the likely ones are checked.")
         case .papier: return String(localized: "Documents, receipts and printed pages.")
         case .capture: return String(localized: "Often useful for a day, then forgotten.")
         case .objet: return String(localized: "Practical photos with nobody in them.")
@@ -61,6 +68,8 @@ enum Raison: String, Codable, CaseIterable, Identifiable {
         case .doublon: return "plus.square.on.square"
         case .semblable: return "square.stack"
         case .floue: return "camera.metering.unknown"
+        case .manuscrit: return "pencil.and.scribble"
+        case .diapo: return "play.rectangle.on.rectangle"
         case .papier: return "doc.text"
         case .capture: return "camera.viewfinder"
         case .objet: return "shippingbox"
@@ -143,6 +152,7 @@ enum Source: Hashable {
     case album(String)
     case type(Int)          // sous-type d'album intelligent (Selfies, Captures…)
     case gardees            // ce qui a déjà été gardé, pour le revoir
+    case suggestion(Raison) // proposées par l'analyse, une à une
     case ceJour             // pris un jour comme aujourd'hui, les années passées
 
     var cle: String {
@@ -153,6 +163,7 @@ enum Source: Hashable {
         case let .album(id): return "al\(id)"
         case let .type(t): return "t\(t)"
         case .gardees: return "gardees"
+        case let .suggestion(r): return "s" + r.rawValue
         case .ceJour: return "cejour"
         }
     }

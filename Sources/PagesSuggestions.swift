@@ -65,7 +65,27 @@ struct ToutesSuggestions: View {
     }
 }
 
+/// Une catégorie de suggestions : en grille, à cocher, ou une à une comme dans le tri (gauche, droite).
 struct PageSuggestion: View {
+    let raison: Raison
+    @AppStorage("suggestionsUneAUne") private var uneAUne = false
+
+    var body: some View {
+        Group { if uneAUne { Tri(source: .suggestion(raison)) } else { GrilleSuggestion(raison: raison) } }
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("View", selection: $uneAUne) {
+                        Label("Grid", systemImage: "square.grid.2x2").tag(false)
+                        Label("One by One", systemImage: "rectangle.portrait.on.rectangle.portrait.angled").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelStyle(.titleAndIcon).fixedSize()
+                    .help("Check several at once, or decide one by one: ← delete, → keep")
+                }
+            }
+    }
+}
+
+private struct GrilleSuggestion: View {
     let raison: Raison
     @Environment(Bibliotheque.self) private var biblio
     @Environment(Analyse.self) private var analyse
@@ -115,6 +135,6 @@ struct PageSuggestion: View {
 
     private func suite() {
         page = analyse.suggestions(raison, biblio).prefix(Self.taille).compactMap { biblio.asset($0) }
-        coches = Set(page.map(\.id))
+        coches = Set(page.map(\.id).filter { analyse.cocher($0, raison) })
     }
 }

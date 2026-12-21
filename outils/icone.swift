@@ -1,82 +1,85 @@
-// Dessine l'icône de Photo Sort (1024 px) : trois photos en éventail sur un fond indigo, un cœur et une croix.
-//   swiftc outils/icone.swift -o build/icone && build/icone build/icone.png
+// Dessine l'icône de Photo Sort : une photo qui glisse vers la droite, le geste pour garder.
+//   swiftc outils/icone.swift -o build/icone && build/icone AppIcon.icns     (ou un nom en .png pour seulement voir l'image)
 import AppKit
+import SwiftUI
 
-let taille: CGFloat = 1024
-let image = NSImage(size: NSSize(width: taille, height: taille))
-image.lockFocus()
-let ctx = NSGraphicsContext.current!.cgContext
+let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
 
-// fond : carré arrondi façon macOS, dégradé indigo → violet
-let marge: CGFloat = 100
-let fond = CGRect(x: marge, y: marge, width: taille - 2 * marge, height: taille - 2 * marge)
-let chemin = CGPath(roundedRect: fond, cornerWidth: 185, cornerHeight: 185, transform: nil)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: NSColor.black.withAlphaComponent(0.35).cgColor)
-ctx.addPath(chemin); ctx.setFillColor(NSColor.black.cgColor); ctx.fillPath()
-ctx.restoreGState()
-ctx.saveGState()
-ctx.addPath(chemin); ctx.clip()
-let degrade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-    NSColor(calibratedRed: 0.36, green: 0.30, blue: 0.95, alpha: 1).cgColor,
-    NSColor(calibratedRed: 0.62, green: 0.27, blue: 0.86, alpha: 1).cgColor,
-] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(degrade, start: CGPoint(x: fond.minX, y: fond.maxY), end: CGPoint(x: fond.maxX, y: fond.minY), options: [])
-ctx.restoreGState()
-
-// une photo : cadre blanc, ciel, soleil, montagnes
-func photo(centre: CGPoint, angle: CGFloat, ciel: (NSColor, NSColor), opacite: CGFloat) {
+func couleur(_ h: UInt32, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a) }
+func coins(_ r: CGRect, _ rayon: CGFloat) -> CGPath { RoundedRectangle(cornerRadius: rayon, style: .continuous).path(in: r).cgPath }
+func dans(_ p: CGPath, _ f: () -> Void) { ctx.saveGState(); ctx.addPath(p); ctx.clip(); f(); ctx.restoreGState() }
+func degrade(_ l: [(UInt32, CGFloat)], de a: CGFloat, a b: CGFloat) {
+    let g = CGGradient(colorsSpace: srgb, colors: l.map { couleur($0.0) } as CFArray, locations: l.map(\.1))!
+    ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: a), end: CGPoint(x: 0, y: b), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+}
+func remplirOmbre(_ p: CGPath, _ c: CGColor, bas: CGFloat, flou: CGFloat, force: CGFloat) {
     ctx.saveGState()
-    ctx.translateBy(x: centre.x, y: centre.y)
-    ctx.rotate(by: angle * .pi / 180)
-    ctx.setAlpha(opacite)
-    let l: CGFloat = 400, h: CGFloat = 480
-    let cadre = CGRect(x: -l / 2, y: -h / 2, width: l, height: h)
-    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-    ctx.addPath(CGPath(roundedRect: cadre, cornerWidth: 34, cornerHeight: 34, transform: nil))
-    ctx.setFillColor(NSColor.white.cgColor); ctx.fillPath()
-    ctx.setShadow(offset: .zero, blur: 0)
-    let vue = cadre.insetBy(dx: 26, dy: 26).offsetBy(dx: 0, dy: 0)
-    let vueChemin = CGPath(roundedRect: vue, cornerWidth: 18, cornerHeight: 18, transform: nil)
-    ctx.saveGState()
-    ctx.addPath(vueChemin); ctx.clip()
-    let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [ciel.0.cgColor, ciel.1.cgColor] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: vue.maxY), end: CGPoint(x: 0, y: vue.minY), options: [])
-    ctx.setFillColor(NSColor(calibratedRed: 1, green: 0.85, blue: 0.35, alpha: 1).cgColor)
-    ctx.fillEllipse(in: CGRect(x: vue.maxX - 140, y: vue.maxY - 140, width: 86, height: 86))
-    ctx.setFillColor(NSColor(calibratedRed: 0.18, green: 0.45, blue: 0.40, alpha: 1).cgColor)
-    ctx.move(to: CGPoint(x: vue.minX - 20, y: vue.minY))
-    ctx.addLine(to: CGPoint(x: vue.minX + 110, y: vue.minY + 170))
-    ctx.addLine(to: CGPoint(x: vue.minX + 190, y: vue.minY + 90))
-    ctx.addLine(to: CGPoint(x: vue.minX + 270, y: vue.minY + 210))
-    ctx.addLine(to: CGPoint(x: vue.maxX + 20, y: vue.minY + 40))
-    ctx.addLine(to: CGPoint(x: vue.maxX + 20, y: vue.minY))
-    ctx.closePath(); ctx.fillPath()
+    ctx.setShadow(offset: CGSize(width: 0, height: -bas), blur: flou, color: couleur(0, force))
+    ctx.addPath(p); ctx.setFillColor(c); ctx.fillPath()
     ctx.restoreGState()
+}
+func carte(_ x: CGFloat, _ y: CGFloat, angle: CGFloat, echelle: CGFloat = 1, _ f: (CGRect, CGPath) -> Void) {
+    ctx.saveGState()
+    ctx.translateBy(x: x, y: y); ctx.rotate(by: angle * .pi / 180); ctx.scaleBy(x: echelle, y: echelle)
+    let r = CGRect(x: -235, y: -300, width: 470, height: 600)
+    f(r, coins(r, 74))
     ctx.restoreGState()
 }
 
-photo(centre: CGPoint(x: 410, y: 545), angle: 16, ciel: (NSColor(calibratedRed: 0.98, green: 0.55, blue: 0.45, alpha: 1), NSColor(calibratedRed: 0.99, green: 0.80, blue: 0.55, alpha: 1)), opacite: 1)
-photo(centre: CGPoint(x: 614, y: 545), angle: -16, ciel: (NSColor(calibratedRed: 0.35, green: 0.70, blue: 0.95, alpha: 1), NSColor(calibratedRed: 0.70, green: 0.88, blue: 0.99, alpha: 1)), opacite: 1)
-photo(centre: CGPoint(x: 512, y: 520), angle: 0, ciel: (NSColor(calibratedRed: 0.30, green: 0.62, blue: 0.98, alpha: 1), NSColor(calibratedRed: 0.62, green: 0.85, blue: 1.0, alpha: 1)), opacite: 1)
+// fond : la forme des icônes du Mac, presque noire, avec un filet clair pour rester visible sur un Dock sombre
+let corps = CGRect(x: 100, y: 100, width: 824, height: 824), fond = coins(corps, 185)
+remplirOmbre(fond, couleur(0x1B1A24), bas: 12, flou: 28, force: 0.35)
+dans(fond) {
+    degrade([(0x47445A, 0), (0x1A1923, 1)], de: 924, a: 100)
 
-// pastilles : croix rouge à gauche, cœur vert à droite
-func pastille(_ centre: CGPoint, _ couleur: NSColor, _ symbole: String) {
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 14, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-    ctx.setFillColor(couleur.cgColor)
-    ctx.fillEllipse(in: CGRect(x: centre.x - 78, y: centre.y - 78, width: 156, height: 156))
-    ctx.restoreGState()
-    let config = NSImage.SymbolConfiguration(pointSize: 80, weight: .heavy).applying(.init(paletteColors: [.white]))
-    if let s = NSImage(systemSymbolName: symbole, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-        let r = CGRect(x: centre.x - s.size.width / 2, y: centre.y - s.size.height / 2, width: s.size.width, height: s.size.height)
-        s.draw(in: r)
+    // là où elle était : deux traces
+    for (x, y, angle, e, a) in [(396, 500, 6, 0.84, 0.11), (474, 506, -3, 0.92, 0.22)] as [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] {
+        carte(x, y, angle: angle, echelle: e) { _, p in ctx.addPath(p); ctx.setFillColor(couleur(0xFFFFFF, a)); ctx.fillPath() }
     }
-}
-pastille(CGPoint(x: 268, y: 250), NSColor(calibratedRed: 0.95, green: 0.27, blue: 0.30, alpha: 1), "xmark")
-pastille(CGPoint(x: 756, y: 250), NSColor(calibratedRed: 0.20, green: 0.78, blue: 0.40, alpha: 1), "heart.fill")
 
-image.unlockFocus()
-let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
-let png = rep.representation(using: .png, properties: [:])!
-try! png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+    // la photo : un ciel, un soleil, une colline
+    carte(576, 512, angle: -11) { r, p in
+        remplirOmbre(p, couleur(0x2A2358), bas: 14, flou: 46, force: 0.55)
+        dans(p) {
+            degrade([(0x4340A0, 0), (0xEC6480, 0.55), (0xFFBC62, 1)], de: r.maxY, a: r.minY + r.height * 0.2)
+            let d = r.width * 0.42
+            ctx.setFillColor(couleur(0xFFF3D4))
+            ctx.fillEllipse(in: CGRect(x: r.midX - d / 2 + 30, y: r.minY + r.height * 0.32, width: d, height: d))
+            ctx.move(to: CGPoint(x: r.minX, y: r.minY + r.height * 0.42))
+            ctx.addCurve(to: CGPoint(x: r.maxX, y: r.minY + r.height * 0.27), control1: CGPoint(x: r.minX + r.width * 0.36, y: r.minY + r.height * 0.60),
+                         control2: CGPoint(x: r.minX + r.width * 0.60, y: r.minY + r.height * 0.12))
+            ctx.addLine(to: CGPoint(x: r.maxX, y: r.minY)); ctx.addLine(to: r.origin); ctx.closePath()
+            ctx.setFillColor(couleur(0x2A2358)); ctx.fillPath()
+        }
+    }
+    ctx.addPath(fond); ctx.setStrokeColor(couleur(0xFFFFFF, 0.16)); ctx.setLineWidth(6); ctx.strokePath()
+}
+let image = ctx.makeImage()!
+
+func reduire(_ t: Int) -> CGImage {
+    let c = CGContext(data: nil, width: t, height: t, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.interpolationQuality = .high
+    c.draw(image, in: CGRect(x: 0, y: 0, width: t, height: t))
+    return c.makeImage()!
+}
+func ecrire(_ im: CGImage, _ u: URL) {
+    let d = CGImageDestinationCreateWithURL(u as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(d, im, nil)
+    CGImageDestinationFinalize(d)
+}
+
+let sortie = URL(fileURLWithPath: CommandLine.arguments[1])
+if sortie.pathExtension == "png" { ecrire(image, sortie); exit(0) }
+let jeu = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(ProcessInfo.processInfo.processIdentifier).iconset")
+try! FileManager.default.createDirectory(at: jeu, withIntermediateDirectories: true)
+for t in [16, 32, 128, 256, 512] {
+    ecrire(reduire(t), jeu.appendingPathComponent("icon_\(t)x\(t).png"))
+    ecrire(reduire(t * 2), jeu.appendingPathComponent("icon_\(t)x\(t)@2x.png"))
+}
+let p = Process()
+p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+p.arguments = ["-c", "icns", jeu.path, "-o", sortie.path]
+try! p.run(); p.waitUntilExit()
+try? FileManager.default.removeItem(at: jeu)
+exit(p.terminationStatus)

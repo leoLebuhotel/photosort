@@ -15,14 +15,27 @@ TRIER
 -----
 Flèche gauche    supprimer        ou glissez la photo à gauche, ou balayez à deux doigts
 Flèche droite    garder           ou glissez-la à droite
-Flèche bas       compresser       ou glissez-la vers le bas
+Flèche bas       compresser       ou glissez-la vers le bas ; puis flèches gauche et droite pour choisir, Entrée pour valider
 Flèche haut, Cmd-Z   annuler      aussi loin que vous voulez
+R ou J           photo RAW + JPEG : ne garder que le RAW, ou que le JPEG ; la flèche droite garde les deux
 Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vidéo, Espace : lecture ou pause
-F favori    A ajouter à un album    C comparer avec une semblable    I infos    L lire une Live Photo    M son
+F favori    A ajouter à un album    C comparer avec une semblable    S choisir les semblables
+I infos     L lire une Live Photo   M son
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
+En haut, la corbeille indique la place et le nombre d'éléments en attente de suppression ; un clic ouvre la revue.
+Photos semblables, sous la photo : un clic en choisit une, Maj-clic toute une suite, S toutes. Elles suivent alors votre choix
+(garder ou supprimer), et une seule annulation les ramène. La croix en supprime une tout de suite, sans quitter la photo.
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
+
+
+COMPRESSER
+----------
+Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    la qualité, dans « Personnalisé »
+A avant ou après      C rideau, à glisser sur l'image          Entrée       valider
+Vidéos : Original 70, 1080p 70, Original 60, 1080p 60 ; P prépare un aperçu de 3 secondes.
+Live Photo : « Photo fixe » retire l'animation et laisse l'image intacte.
 
 
 SUGGESTIONS
@@ -30,14 +43,15 @@ SUGGESTIONS
 Photo Sort parcourt vos photos en arrière-plan et prépare :
   Doublons             deux fois la même image ; le meilleur exemplaire reste
   Photos semblables    prises en 10 minutes ; la meilleure est proposée (visages, netteté, favoris d'abord)
-  Floues ou sombres, papiers, captures d'écran, objets, vidéos très courtes
+  Floues ou sombres, écriture à la main, diapos et écrans, papiers, captures d'écran, objets, vidéos très courtes
   Comme celles que vous jetez, après environ 60 photos gardées et 60 supprimées
-Tout est déjà coché : décochez ce que vous gardez, puis validez. Les favoris ne sont jamais proposés.
+Les plus probables sont déjà cochées : décochez ce que vous gardez, puis validez. Ou passez en « Une par une », en haut,
+pour décider avec les flèches comme dans le tri. Les favoris ne sont jamais proposés.
 
 
 LIBÉRER DE LA PLACE SANS SUPPRIMER
 ----------------------------------
-  Live Photos           garder l'image, retirer l'animation
+  Live Photos           garder l'image, retirer l'animation ; les retouches et le flou des portraits restent réglables
   Éléments retouchés    retirer l'original caché que Photos conserve
   Vidéos                alléger les grosses vidéos
   RAW + JPEG            ne garder qu'un des deux fichiers
@@ -49,9 +63,10 @@ Vos décisions attendent dans la revue, où tout peut encore changer.
 Supprimer     votre Mac demande de confirmer. Tout reste 30 jours dans Photos > Supprimés récemment. Avec Photos iCloud,
               cela part aussi de l'iPhone ; dans une photothèque partagée, pour tout le monde.
 Compresser    votre Mac prépare les versions plus légères pendant que vous triez, les contrôle, puis demande avant
-              de remplacer. Date, lieu, albums, favori, nom, HDR et profondeur des portraits sont gardés.
+              de remplacer. Date, lieu, appareil, albums, favori, nom, HDR et profondeur des portraits sont gardés.
+              Un original n'est supprimé qu'une fois sa nouvelle version relue dans Photos ; s'il manque quelque chose, il reste.
               Photo Sort dit ce qui ne l'est pas : noms des personnes (Photos les reconnaît à nouveau), annulation
-              d'une retouche, son spatial. Légendes et mots-clés sont gardés à partir de macOS 27.
+              d'une retouche (sauf portraits et Live Photos rendues fixes), style photographique réglable, son spatial. Légendes et mots-clés sont gardés à partir de macOS 27.
 La place revient quand « Supprimés récemment » est vidé, automatiquement après 30 jours.
 
 

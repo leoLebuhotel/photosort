@@ -37,6 +37,9 @@ final class Analyse {
     var pret: Bool { lu && !comparaison }
     var nbSemblables: Int { t.groupes.count }
 
+    /// À cocher d'avance ? Une lettre, une diapo ou une photo floue peut compter : seulement si le modèle pense aussi qu'on la jetterait.
+    func cocher(_ id: String, _ r: Raison) -> Bool { ![.manuscrit, .diapo, .floue].contains(r) || (t.probabilites[id] ?? 1) > Predicteur.seuil }
+
     func note(_ id: String) -> Double? { mesures[id]?.note }
     func visages(_ id: String) -> [Visage] { mesures[id]?.v ?? [] }
 
@@ -63,7 +66,8 @@ final class Analyse {
     private func manquants(_ b: Bibliotheque) -> [PHAsset] {
         b.tous.compactMap { id in
             guard !illisibles.contains(id), let a = b.asset(id) else { return nil }
-            guard mesures[id] != nil else { return a }
+            guard let m = mesures[id] else { return a }
+            if m.manuscritDouteux && a.mediaType == .image { return a }                       // quelques photos à relire, pour trancher
             let s = b.fiches[id]?.signature ?? ""
             if let connue = signatures[id] { return connue == s || s.isEmpty ? nil : a }     // retouchée depuis : à refaire
             signatures[id] = s
@@ -261,7 +265,10 @@ enum Suggestions {
             guard !exclus.contains(i.id) else { continue }
             let recente = maintenant.timeIntervalSince(i.date) < 30 * 86400
             if i.capture { if !recente && i.m.b == 0 { s[.capture, default: []].append((i.id, q)) } }
-            else if q > Predicteur.seuil {
+            else if let r = Predicteur.nature(i.m) {
+                if r != .floue && (recente || i.m.b > 0) { continue }
+                s[r, default: []].append((i.id, q))
+            } else if q > Predicteur.seuil {
                 let r = Predicteur.raison(i.m)
                 if r == .papier && (recente || i.m.b > 0) { continue }       // un billet ou un papier récent peut encore servir
                 s[r, default: []].append((i.id, q))

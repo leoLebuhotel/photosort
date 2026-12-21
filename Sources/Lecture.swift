@@ -37,6 +37,18 @@ struct Fiche: Equatable {
         signature = r.map { "\($0.genre):\($0.octets)" }.sorted().joined(separator: "|")
     }
 
+    /// Place prise par certains fichiers, lue dans la signature (« genre:octets »).
+    func octets(_ genres: PHAssetResourceType...) -> Int64 {
+        let g = Set(genres.map { String($0.rawValue) })
+        return signature.split(separator: "|").reduce(0) { s, x in
+            let p = x.split(separator: ":")
+            return p.count == 2 && g.contains(String(p[0])) ? s + (Int64(p[1]) ?? 0) : s
+        }
+    }
+
+    /// Toutes les vidéos d'une Live Photo : une Live Photo retouchée en a deux, celle d'origine et la retouchée.
+    var animations: Int64 { max(live, octets(.pairedVideo, .fullSizePairedVideo, .adjustmentBasePairedVideo)) }
+
     init(total: Int64, live: Int64, cache: Int64, raw: Int64, jpeg: Int64, signature: String) {
         self.total = total; self.live = live; self.cache = cache; self.raw = raw; self.jpeg = jpeg; self.signature = signature
     }

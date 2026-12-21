@@ -15,7 +15,7 @@ enum GenreEspace: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .live: return String(localized: "Turn Live Photos into still photos. The picture doesn't change, only the motion and sound go.")
+        case .live: return String(localized: "Turn Live Photos into still photos: choose which ones. Only the motion and sound go. The picture stays untouched, and edits and portrait blur can still be changed.")
         case .cache: return String(localized: "Photos keeps a hidden original of everything you edited. Remove it and keep the version you see; the edit can no longer be undone.")
         case .videos: return String(localized: "Make large videos smaller. Choose a setting, then the videos.")
         case .raw: return String(localized: "Photos taken in two files. Keep just one of them, untouched.")
@@ -39,7 +39,7 @@ struct Espace: View {
             VStack(spacing: 10) {
                 Picker("Kind", selection: $genre) { ForEach(GenreEspace.allCases) { Text($0.titre).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
                 Text(genre.detail).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 560)
-                if genre == .videos { Picker("Setting", selection: $preset) { Text("Best Quality").tag(0); Text("Balanced").tag(1); Text("Smallest").tag(2) }.fixedSize() }
+                if genre == .videos { Picker("Setting", selection: $preset) { ForEach(Compresseur.reglagesVideo.indices, id: \.self) { Text(Compresseur.titreVideo(Compresseur.reglagesVideo[$0])).tag($0) } }.pickerStyle(.segmented).fixedSize() }
                 if genre == .raw { Picker("Keep", selection: $garde) { Text("JPEG").tag(Garde.jpeg); Text("RAW").tag(Garde.raw) }.pickerStyle(.segmented).fixedSize() }
             }
             .padding(.vertical, 16)
@@ -70,7 +70,7 @@ struct Espace: View {
     private var liste: [PHAsset] {
         biblio.fiches.compactMap { id, f -> (PHAsset, Int64)? in
             let possible: Bool = switch genre {
-            case .live: f.live > 0 && f.raw == 0 && f.cache == 0
+            case .live: f.live > 0 && f.raw == 0
             case .cache: f.cache > 200_000
             case .videos: true
             case .raw: f.raw > 0 && f.jpeg > 0
@@ -78,6 +78,8 @@ struct Espace: View {
             guard possible, let a = biblio.asset(id), !biblio.protegee(id), biblio.choix(id) == nil || biblio.choix(id) == .garder else { return nil }
             if genre == .videos && a.mediaType != .video { return nil }
             if genre == .raw && a.hasAdjustments { return nil }
+            if genre == .live && f.cache > 0 && !a.hasAdjustments { return nil }
+            if genre == .cache && a.mediaSubtypes.contains(.photoDepthEffect) { return nil }     // le flou d'un portrait serait figé
             let g = gain(a)
             return g > max(100_000, f.total / 20) ? (a, g) : nil
         }
@@ -88,7 +90,9 @@ struct Espace: View {
         switch genre {
         case .live: return .fixe
         case .cache: return .sansOriginal
-        case .videos: let p = Compresseur.presets(a, petites: petites); return p.isEmpty ? nil : p[min(preset, p.count - 1)].reglage
+        case .videos:                                   // 1080p ou moins : seulement si les réglages de l'app le permettent, et sans changer la taille
+            let r = Compresseur.reglagesVideo[preset]
+            return max(a.pixelWidth, a.pixelHeight) > 1920 ? r : petites ? Reglage(qualite: r.qualite, cote: 0) : nil
         case .raw: return Reglage(qualite: 100, cote: 0, garde: garde)
         }
     }
