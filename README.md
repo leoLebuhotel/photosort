@@ -1,76 +1,62 @@
-<div align="center">
-
-<img src="images/icon.png" width="128" alt="">
+<img src="images/icon.png" width="96" alt="">
 
 # Photo Sort
 
-**Your photo library has 14 pictures of the same sunset. You need one.**
+A Mac app to clean up your Apple Photos library. You see your photos one at a time and use the arrow keys: left deletes, right keeps, down compresses.
 
-[Lire en français](README.fr.md)
+[Version française](README.fr.md)
 
-</div>
+![Sorting photos](images/sort.jpg)
 
-Photo Sort is a small Mac app that helps you tidy your Apple Photos library, one photo at a time.
-Left to delete, right to keep, down to make it lighter. That's it, that's the app.
+It can also:
 
-![The home screen](images/home.png)
+- find duplicates, similar shots, blurry photos and old screenshots
+- compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
+- sort just one year, one album, one type of photo, or start with the biggest files
 
-## What it does
+![Choosing between similar photos](images/similar.jpg)
 
-- **Sort fast.** Use the arrow keys, drag the photo, or swipe with two fingers. Changed your mind? Up arrow.
-- **Suggests what to let go.** Duplicates, near-identical shots, blurry photos, old screenshots. After a while it
-  also learns what *you* usually delete.
-- **Frees space without deleting.** Shrink huge videos, turn Live Photos into stills, keep only one file of a RAW + JPEG pair.
-- **Starts where you want.** Everything, one year, one album, the heaviest videos first, or what you shot on this day years ago.
+Nothing is deleted while you sort. You review your choices at the end, macOS asks for confirmation, and deleted photos stay in Recently Deleted for 30 days. Everything happens on your Mac. I'd still make a backup first.
 
-![Sorting a photo](images/sort.png)
+## Install
 
-## Will it eat my photos?
-
-It tries very hard not to:
-
-- Nothing changes in Photos until you confirm, and macOS asks you too.
-- Deleted photos stay 30 days in Recently Deleted.
-- Before deleting a duplicate, it checks that the copy you keep is still there.
-- Compressed files are checked against the original before replacing it. If something would be lost in silence, it refuses.
-- Everything runs on your Mac. No account, no server, no tracking.
-
-Still, it's a personal project: have a backup before a big clean-up.
-
-## Try it
-
-You need macOS 14 or newer and Apple's command line tools (`xcode-select --install`, a recent version). No Xcode, no dependencies.
+There is no download yet, you have to build it. You need macOS 14 or later and a recent version of Apple's command line tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/leoLebuhotel/photosort.git
 cd photosort
-./construire.sh --rapide
+./construire.sh --installer
 ```
 
-Just curious? This opens the app with made-up photos, without touching your library:
+This runs the tests and puts the app in your Applications folder.
+
+To try it with fake photos first:
 
 ```bash
-open -n "build/Photo Sort/Photo Sort.app" --args --demo
+open -n "/Applications/Photo Sort.app" --args --demo
 ```
 
-Happy with it? `./construire.sh --installer` builds it, runs the tests and copies it to Applications.
-After each rebuild, macOS may ask again for access to your photos: the app isn't signed with an Apple developer account.
+The app isn't signed with an Apple developer account, so macOS may ask for access to your photos again after each build.
 
 ## Keys
 
-| Key | |
+| Key | Action |
 |---|---|
 | ← | Delete |
 | → | Keep |
 | ↓ | Compress |
 | ↑ or ⌘Z | Undo |
 | Space | Zoom, or play a video |
-| F · A · C · I | Favorite · Add to album · Compare · Details |
-| Esc | Back to Home |
+| F | Favorite |
+| A | Add to an album |
+| C | Compare with a similar photo |
+| I | Info |
+| Esc | Back to the home page |
 
-## Under the hood
+Letters can be changed in the settings.
 
-SwiftUI, PhotoKit, Apple's Vision for the suggestions, and SQLite for your choices. The app speaks English and French.
-The code speaks French, because that's what its author thinks in.
+## Code
 
-`./tests/lancer.sh` checks the rules that protect your photos, on invented pictures only.
+Swift and SwiftUI, no dependencies. The app is in English and French, the code and comments are in French.
+
+Photos in the screenshots: [Matthew Wiebe](https://unsplash.com/photos/U5rMrSI7Pn4) and [Philippe Wuyts](https://unsplash.com/photos/_h7aBovKia4), Unsplash.
