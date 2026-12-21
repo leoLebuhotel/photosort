@@ -20,15 +20,9 @@ Nothing is deleted while you sort. You review your choices at the end, macOS ask
 
 ## Install
 
-There is no download yet, you have to build it. You need macOS 14 or later and a recent version of Apple's command line tools (`xcode-select --install`).
+[Download Photo Sort](https://github.com/leoLebuhotel/photosort/releases/latest), unzip it and drag the app to your Applications folder. You need macOS 14 or later.
 
-```bash
-git clone https://github.com/leoLebuhotel/photosort.git
-cd photosort
-./construire.sh --installer
-```
-
-This runs the tests and puts the app in your Applications folder.
+The first time, macOS will refuse to open it, because the app isn't signed with an Apple developer account. Click Done, go to System Settings > Privacy & Security, scroll down and click Open Anyway. Then give it full access to your photos.
 
 To try it with fake photos first:
 
@@ -36,7 +30,17 @@ To try it with fake photos first:
 open -n "/Applications/Photo Sort.app" --args --demo
 ```
 
-The app isn't signed with an Apple developer account, so macOS may ask for access to your photos again after each build.
+### Build it yourself
+
+You need a recent version of Apple's command line tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/leoLebuhotel/photosort.git
+cd photosort
+./construire.sh --installer
+```
+
+This runs the tests and puts the app in your Applications folder. macOS may ask for access to your photos again after each build.
 
 ## Keys
 

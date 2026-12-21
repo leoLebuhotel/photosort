@@ -20,15 +20,9 @@ Rien n'est supprimé pendant le tri. On revoit ses choix à la fin, macOS demand
 
 ## Installation
 
-Il n'y a pas encore de téléchargement, il faut compiler l'app. Il faut macOS 14 ou plus récent et une version récente des outils en ligne de commande d'Apple (`xcode-select --install`).
+[Télécharger Photo Sort](https://github.com/leoLebuhotel/photosort/releases/latest), ouvrir le zip et glisser l'app dans le dossier Applications. Il faut macOS 14 ou plus récent.
 
-```bash
-git clone https://github.com/leoLebuhotel/photosort.git
-cd photosort
-./construire.sh --installer
-```
-
-Ça lance les tests et met l'app dans le dossier Applications.
+La première fois, macOS refuse de l'ouvrir, parce que l'app n'est pas signée avec un compte développeur Apple. Cliquer sur OK, aller dans Réglages Système > Confidentialité et sécurité, descendre et cliquer sur « Ouvrir quand même ». Ensuite, lui donner l'accès complet aux photos.
 
 Pour essayer d'abord avec de fausses photos :
 
@@ -36,7 +30,17 @@ Pour essayer d'abord avec de fausses photos :
 open -n "/Applications/Photo Sort.app" --args --demo
 ```
 
-L'app n'est pas signée avec un compte développeur Apple, donc macOS peut redemander l'accès aux photos après chaque compilation.
+### La compiler soi-même
+
+Il faut une version récente des outils en ligne de commande d'Apple (`xcode-select --install`).
+
+```bash
+git clone https://github.com/leoLebuhotel/photosort.git
+cd photosort
+./construire.sh --installer
+```
+
+Ça lance les tests et met l'app dans le dossier Applications. macOS peut redemander l'accès aux photos après chaque compilation.
 
 ## Touches
 
