@@ -286,26 +286,29 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
 
     titre("Compresser une vidéo")
     let v = D.appendingPathComponent("v.mov"), v2 = D.appendingPathComponent("v2.mov")
-    let e = try AVAssetWriter(outputURL: v, fileType: .mov)
-    let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1920, AVVideoHeightKey: 1080, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000]])
-    let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1920, kCVPixelBufferHeightKey as String: 1080])
-    func info(_ id: AVMetadataIdentifier, _ v: String) -> AVMetadataItem { let m = AVMutableMetadataItem(); m.identifier = id; m.value = v as NSString; m.dataType = kCMMetadataBaseDataType_UTF8 as String; return m }
     let objectif = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
-    e.metadata = [info(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200")]
-    x.metadata = [info(objectif, "Objectif d'essai")]
-    e.add(x); e.startWriting(); e.startSession(atSourceTime: .zero)
-    for k in 0..<45 {
-        while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
-        var t: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, ad.pixelBufferPool!, &t)
-        CVPixelBufferLockBaseAddress(t!, [])
-        let g = CGContext(data: CVPixelBufferGetBaseAddress(t!), width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(t!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-        g.setFillColor(CGColor(red: 0.1, green: Double(k) / 45, blue: 0.6, alpha: 1)); g.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
-        g.setFillColor(.white); g.fill(CGRect(x: k * 30, y: 400, width: 200, height: 200))
-        CVPixelBufferUnlockBaseAddress(t!, [])
-        ad.append(t!, withPresentationTime: CMTime(value: Int64(k), timescale: 30))
+    func filmer(_ v: URL, infos: Bool) async throws {
+        let e = try AVAssetWriter(outputURL: v, fileType: .mov)
+        let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1920, AVVideoHeightKey: 1080, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000]])
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1920, kCVPixelBufferHeightKey as String: 1080])
+        func info(_ id: AVMetadataIdentifier, _ v: String) -> AVMetadataItem { let m = AVMutableMetadataItem(); m.identifier = id; m.value = v as NSString; m.dataType = kCMMetadataBaseDataType_UTF8 as String; return m }
+        if infos { e.metadata = [info(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200")] }
+        if infos { x.metadata = [info(objectif, "Objectif d'essai")] }
+        e.add(x); e.startWriting(); e.startSession(atSourceTime: .zero)
+        for k in 0..<45 {
+            while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var t: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, ad.pixelBufferPool!, &t)
+            CVPixelBufferLockBaseAddress(t!, [])
+            let g = CGContext(data: CVPixelBufferGetBaseAddress(t!), width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(t!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+            g.setFillColor(CGColor(red: 0.1, green: Double(k) / 45, blue: 0.6, alpha: 1)); g.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+            g.setFillColor(.white); g.fill(CGRect(x: k * 30, y: 400, width: 200, height: 200))
+            CVPixelBufferUnlockBaseAddress(t!, [])
+            ad.append(t!, withPresentationTime: CMTime(value: Int64(k), timescale: 30))
+        }
+        x.markAsFinished(); await e.finishWriting()
     }
-    x.markAsFinished(); await e.finishWriting()
+    try await filmer(v, infos: true)
     try await Compresseur.encoderVideo(v, q: 50, cote: 1280, sortie: v2, avance: { _ in })
     let i2 = try await Compresseur.infos(v2)
     verifier(i2.l == 1280 && abs(i2.duree - 1.5) < 0.1, "réduite en 720p, durée entière, toutes les images relues")
@@ -315,6 +318,10 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     try DatesVideo.poser(0, dans: v2)
     let relue: Void? = try? await Compresseur.verifier(video: v2, original: AVURLAsset(url: v), images: 45, son: false)
     verifier(DatesVideo.lire(v2) == 0 && relue != nil, "changer la date ne touche pas à l'image")
+    let muette = D.appendingPathComponent("muette.mov")
+    try await filmer(muette, infos: false)
+    let vide: Void? = try? await Compresseur.verifier(video: muette, original: AVURLAsset(url: v), images: 45, son: false)
+    verifier(vide == nil, "date ou objectif absents du résultat : refusée, l'original reste")
     let coupee = AVURLAsset(url: v2)
     verifier((try? await Compresseur.verifier(video: v2, original: coupee, images: 200, son: false)) == nil, "des images manquent : refusée")
 

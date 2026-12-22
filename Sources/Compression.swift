@@ -728,6 +728,10 @@ enum Compresseur {
             guard let f = try await p.load(.formatDescriptions).first, CMFormatDescriptionGetMediaSubType(f) == apac else { continue }
             guard gardes.count >= 2 else { throw ErreurCompression.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
         }
+        // quand, où, avec quel appareil et quel objectif : la même règle que pour les photos
+        let avant = try await informations(original), apres = try await informations(n)
+        let perdues = avant.keys.filter { avant[$0] != apres[$0] }.sorted()
+        guard perdues.isEmpty else { throw ErreurCompression.message(String(localized: "Some information would be lost (\(perdues.prefix(4).joined(separator: ", "))), so it was left untouched.")) }
         guard let p = try await n.loadTracks(withMediaType: .video).first else { return }
         let l = try AVAssetReader(asset: n)
         let o = AVAssetReaderTrackOutput(track: p, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
@@ -742,6 +746,19 @@ enum Compresseur {
         }.value
         if arret() { throw CancellationError() }
         guard lues >= images - 1, lues > 0 else { throw ErreurCompression.message(String(localized: "The result is incomplete.")) }
+    }
+
+    /// Ce qu'une vidéo dit d'elle-même : date, lieu, appareil, logiciel, objectif, sens de l'image. Titre et légende peuvent être mis à jour : pas ici.
+    static func informations(_ a: AVURLAsset) async throws -> [String: String] {
+        var r: [String: String] = [:]
+        let film: [AVMetadataIdentifier: String] = [.quickTimeMetadataCreationDate: "date", .quickTimeMetadataLocationISO6709: "location", .quickTimeUserDataLocationISO6709: "location",
+                                                    .quickTimeMetadataMake: "camera", .quickTimeMetadataModel: "model", .quickTimeMetadataSoftware: "software"]
+        for m in try await a.load(.metadata) { if let i = m.identifier, let nom = film[i], let v = try await m.load(.stringValue) { r[nom] = v } }
+        guard let p = try await a.loadTracks(withMediaType: .video).first else { return r }
+        for m in try await p.load(.metadata) { if let i = m.identifier?.rawValue, i.contains("lens"), let v = try await m.load(.stringValue) { r["lens" + (i.contains("model") ? "" : " " + i)] = v } }
+        let t = try await p.load(.preferredTransform)
+        r["orientation"] = "\(Int(t.a)) \(Int(t.b)) \(Int(t.c)) \(Int(t.d))"
+        return r
     }
 
     /// Fait passer les images d'une piste dans l'encodeur, à son rythme.
