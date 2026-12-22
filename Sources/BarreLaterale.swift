@@ -5,6 +5,7 @@ struct BarreLaterale: View {
     @Environment(Bibliotheque.self) private var biblio
     @Environment(Analyse.self) private var analyse
     @Environment(Atelier.self) private var atelier
+    @Environment(Personnes.self) private var personnes
     @Environment(Navigation.self) private var nav
     @AppStorage("ouvert.annees") private var annees = false
     @AppStorage("ouvert.types") private var types = false
@@ -24,6 +25,7 @@ struct BarreLaterale: View {
                 ligne("Free Up Space", "internaldrive", nil, .espace)
             }
             Section("Library") {
+                if personnes.visible { ligne("People", "person.2", nil, .personnes) }
                 DisclosureGroup(isExpanded: $annees) {
                     ForEach(listeAnnees, id: \.0) { an, mois in
                         DisclosureGroup(isExpanded: Binding(get: { anneesOuvertes.contains(an) }, set: { if $0 { anneesOuvertes.insert(an) } else { anneesOuvertes.remove(an) } })) {
@@ -69,6 +71,8 @@ struct BarreLaterale: View {
         } else if analyse.enCours && analyse.total > 0 {
             avancement("Analyzing photos", Double(analyse.fait) / Double(analyse.total),
                        analyse.enPause ? String(localized: "Paused to save energy") : Format.reste(analyse.restant))
+        } else if personnes.enCours && personnes.total > 0 {
+            avancement("Recognizing people", Double(personnes.fait) / Double(personnes.total), nil)
         } else if analyse.comparaison {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Comparing photos…").font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading)
         }

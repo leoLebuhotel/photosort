@@ -8,12 +8,13 @@ struct PhotoSortApp: App {
     @State private var biblio = Bibliotheque()
     @State private var analyse = Analyse()
     @State private var atelier = Atelier()
+    @State private var personnes = Personnes()
     @State private var nav = Navigation()
 
     var body: some Scene {
         Window("Photo Sort", id: "principale") {
             Racine()
-                .environment(biblio).environment(analyse).environment(atelier).environment(nav)
+                .environment(biblio).environment(analyse).environment(atelier).environment(personnes).environment(nav)
                 .frame(minWidth: 860, minHeight: 580)
         }
         .defaultSize(width: 1240, height: 820)
@@ -21,7 +22,7 @@ struct PhotoSortApp: App {
         .commands { Menus(biblio: biblio, nav: nav, analyse: analyse) }
 
         Settings {
-            Reglages().environment(biblio).environment(analyse).environment(nav)
+            Reglages().environment(biblio).environment(analyse).environment(personnes).environment(nav)
         }
     }
 }
@@ -84,6 +85,8 @@ final class Navigation {
     var anneesOuvertes: Set<Int>?
     var filtre: Filtre { didSet { UserDefaults.standard.set(Stockage.json(filtre), forKey: "filtre") } }
     var infos = false
+    /// Les personnes choisies sur leur page.
+    var gensChoisis: [String] = []
     /// Posé par l'écran de tri quand une photo est affichée.
     @ObservationIgnored private var executant: (cle: UUID, f: (Action) -> Void)?
     private(set) var peutAgir = false
@@ -115,6 +118,7 @@ struct Menus: Commands {
             aller("Similar Photos", .semblables, "3")
             aller("Free Up Space", .espace, "4")
             aller("Review", .revue, "5")
+            if Reconnaissance.possible { aller("People", .personnes, "6") }
             Divider()
         }
         CommandMenu("Photo") {
@@ -156,8 +160,10 @@ struct Racine: View {
     @Environment(Bibliotheque.self) private var biblio
     @Environment(Analyse.self) private var analyse
     @Environment(Atelier.self) private var atelier
+    @Environment(Personnes.self) private var personnes
     @Environment(Navigation.self) private var nav
     @AppStorage("analyseAuto") private var auto = true
+    @AppStorage(Personnes.cle) private var parPersonne = true
 
     var body: some View {
         @Bindable var nav = nav
@@ -179,6 +185,12 @@ struct Racine: View {
             atelier.verifier(biblio)
             try? await Task.sleep(for: .seconds(1))          // pas à chaque photo quand on trie vite
             if !Task.isCancelled { suivre() }
+        }
+        // les visages passent après l'analyse, qui dit où il y en a
+        .task(id: "\(biblio.charge)-\(biblio.tous.count)-\(biblio.tous.first ?? "")-\(analyse.enCours)-\(analyse.comparaison)-\(parPersonne)") {
+            guard biblio.charge else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { await personnes.suivre(biblio, analyse, actif: parPersonne) }
         }
         .alert("Photo Sort", isPresented: Binding(get: { biblio.avis != nil }, set: { if !$0 { biblio.avis = nil } })) {
             Button("OK") { biblio.avis = nil }
@@ -202,6 +214,7 @@ struct Racine: View {
         case .suggestion(.doublon): Groupes(doublons: true)
         case let .suggestion(r): PageSuggestion(raison: r).id(r)
         case .espace: Espace()
+        case .personnes: PagePersonnes()
         case .semblables: Groupes(doublons: false).id("semblables")
         case .revue: Revue()
         case .historique: Historique()

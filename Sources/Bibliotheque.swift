@@ -77,6 +77,10 @@ final class Bibliotheque {
     @ObservationIgnored private var mesureEnCours = false
     @ObservationIgnored private var modifs: [String: Double] = [:]
 
+    /// Qui est sur quelle photo, trouvé par `Personnes`.
+    private(set) var gens = Gens()
+    func poser(_ g: Gens) { gens = g; version += 1 }
+
     var tous: [String] { l.tous }
     var mois: [Mois] { l.mois }
     var albums: [Album] { l.albums }
@@ -202,6 +206,7 @@ final class Bibliotheque {
         if f.horsAlbum && l.dansAlbum.contains(id) { return false }
         if f.sansFavoris && estFavori(a) { return false }
         if f.tailleMin > 0 && (fiches[id]?.total ?? 0) < f.tailleMin { return false }
+        if let v = f.visages, !(gens.nombre[id].map(v.accepte) ?? false) { return false }
         if let an = f.annee, let r = l.rang[id], Int(l.annees[r]) != an { return false }
         return true
     }
@@ -217,6 +222,15 @@ final class Bibliotheque {
         case let .mois(a, m): return l.mois.first { $0.annee == a && $0.mois == m }?.ids ?? []
         case let .album(id): return l.albums.first { $0.id == id }?.ids ?? []
         case let .type(t): return l.types.first { $0.id == t }?.ids ?? []
+        case let .personnes(p, r):
+            let e = p.map { gens.photos[$0] ?? [] }
+            return l.tous.filter { id in
+                switch r {
+                case .ensemble: e.allSatisfy { $0.contains(id) }
+                case .seules: gens.nombre[id] == p.count && e.allSatisfy { $0.contains(id) }
+                case .uneAuMoins: e.contains { $0.contains(id) }
+                }
+            }
         case .suggestion: return []                    // c'est l'analyse qui les connaît
         }
     }
@@ -231,8 +245,15 @@ final class Bibliotheque {
         case let .suggestion(r): return r.titre
         case .gardees: return String(localized: "Already Kept")
         case .ceJour: return String(localized: "On This Day")
+        case let .personnes(p, r):
+            let noms = p.compactMap { gens.noms[$0] }
+            guard noms.count == p.count else { return p.count == 1 ? String(localized: "One Person") : String(localized: "\(Format.nombre(p.count)) People") }
+            return noms.joined(separator: r == .uneAuMoins ? " / " : " + ")
         }
     }
+
+    /// Ce qu'il reste à trier dans une source, avec le filtre.
+    func reste(_ s: Source, _ f: Filtre) -> Int { ids(s).reduce(0) { $0 + (choix($1) == nil && correspond($1, f) ? 1 : 0) } }
 
     /// La file à trier : ce qui n'a pas encore de choix, filtré et dans l'ordre demandé.
     func file(_ s: Source, _ f: Filtre) -> [String] {
@@ -257,7 +278,7 @@ final class Bibliotheque {
     /// Les mêmes, parmi ce que le filtre laisse passer : pour l'accueil. « total » compte aussi ce qui est déjà trié.
     func comptes(_ f: Filtre) -> [String: Int] {
         if memoVersion != version { memo = [:]; memoBilan = nil; memoVersion = version }
-        let cle = f.actif ? Stockage.json(Filtre(media: f.media, horsAlbum: f.horsAlbum, sansFavoris: f.sansFavoris, tailleMin: f.tailleMin, annee: f.annee)) ?? "?" : "c"
+        let cle = f.actif ? Stockage.json(Filtre(media: f.media, horsAlbum: f.horsAlbum, sansFavoris: f.sansFavoris, tailleMin: f.tailleMin, annee: f.annee, visages: f.visages)) ?? "?" : "c"
         if let c = memo[cle] { return c }
         let passe = { (id: String) in !f.actif || self.correspond(id, f) }
         var c: [String: Int] = [:]
@@ -275,6 +296,7 @@ final class Bibliotheque {
             }
         }
         for a in l.albums { c["al" + a.id] = a.ids.reduce(0) { $0 + (choix($1) == nil && passe($1) ? 1 : 0) } }
+        for (id, p) in gens.photos { c["p" + id] = p.reduce(0) { $0 + (l.parId[$1] != nil && choix($1) == nil && passe($1) ? 1 : 0) } }
         for t in l.types { c["t\(t.id)"] = t.ids.reduce(0) { $0 + (choix($1) == nil && passe($1) ? 1 : 0) } }
         memo[cle] = c
         return c

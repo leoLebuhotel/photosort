@@ -34,6 +34,15 @@ du tri ; Échap revient à la grille. « Suivant » (Entrée) enregistre le tout
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
 
 
+PERSONNES
+---------
+Photo Sort regroupe les photos par personne, sur votre Mac seulement. Sur l'accueil, cliquez sur un visage pour trier ses photos.
+Dans « Personnes » (Cmd-6), cliquez sur plusieurs visages, puis choisissez : tous ensemble, eux seulement, ou au moins l'un d'eux.
+Vous pouvez donner un nom, réunir deux groupes (« Même personne »), ou masquer quelqu'un d'un clic droit. Photos ne change pas.
+Le bouton de filtre garde aussi, si vous voulez, les photos sans personne, avec une personne, deux, ou un groupe.
+Pour couper ou tout effacer : réglages (Cmd-virgule).
+
+
 COMPRESSER
 ----------
 Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    la qualité, dans « Personnalisé »

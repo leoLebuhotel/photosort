@@ -105,6 +105,30 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     ap.touche(.up) { brefs += 1 }
     verifier(!ap.joue && brefs == 1, "photo changée ou app quittée pendant l'appui : tout s'arrête")
 
+    titre("Personnes")
+    // cinq personnes inventées, trente visages chacune, bruit comparable aux vrais visages (0,15 entre deux photos de la même)
+    var hasard = SystemeFixe(42)
+    func visage(_ qui: Int, _ photo: String, _ bruit: Float = 0.42) -> VisageVu {
+        var g = SystemeFixe(UInt64(qui) &* 7_919 &+ 17)
+        let v = (0..<Reconnaissance.dimension).map { _ in Float.random(in: -1...1, using: &g) + Float.random(in: -bruit...bruit, using: &hasard) }
+        return VisageVu(photo: photo, place: Visage(x: 0.5, y: 0.5, l: 0.2, h: 0.2, q: Double.random(in: 0.3...0.7, using: &hasard)), v: Reconnaissance.norme(v))
+    }
+    let foule = (0..<150).map { visage($0 % 5, "ph\($0 / 2)") }
+    let (fr, fp) = Reconnaissance.refaire(foule, fixes: [])
+    func groupes(_ l: [VisageVu]) -> Set<Set<Int>> { Set(Dictionary(grouping: l.indices.filter { l[$0].personne != nil }, by: { l[$0].personne! }).values.map(Set.init)) }
+    verifier(fp.count == 5 && groupes(fr) == Set((0..<5).map { q in Set((0..<150).filter { $0 % 5 == q }) }), "cinq personnes retrouvées, sans mélange")
+    let meme = Reconnaissance.reunir([visage(1, "x"), visage(1, "x"), visage(1, "y"), visage(1, "z")], connues: [])
+    verifier(Set(meme.visages.filter { $0.photo == "x" }.compactMap(\.personne)).count == meme.visages.filter { $0.photo == "x" && $0.personne != nil }.count, "jamais deux fois la même personne sur une photo")
+    let (plus, pp) = Reconnaissance.completer(fr + [visage(2, "neuve"), visage(9, "inconnu")], connues: fp)
+    verifier(zip(plus, fr).allSatisfy { $0.personne == $1.personne } && plus[150].personne == fr[2].personne && plus[151].personne == nil && pp.count == 5, "une photo de plus rejoint la bonne personne, un inconnu reste seul")
+    let refait = Reconnaissance.refaire(fr, fixes: [])
+    verifier(Set(refait.personnes.map(\.id)) == Set(fp.map(\.id)), "tout refaire garde les mêmes personnes")
+    let ids5 = Array(fp.map(\.id).prefix(1))
+    let gardee = Reconnaissance.refaire(fr, fixes: fp.filter { ids5.contains($0.id) })
+    verifier(gardee.personnes.contains { $0.id == ids5[0] && $0.centres == fp.first { $0.id == ids5[0] }!.centres }, "une personne nommée n'est pas redessinée")
+    verifier(Stockage.deJson(Filtre.self, #"{"media":"photos","ordre":"recents","horsAlbum":true,"sansFavoris":false,"tailleMin":0}"#)?.horsAlbum == true, "un filtre enregistré avant cette version se relit")
+    verifier([0, 1, 2, 3, 9].map { n in NombreVisages.allCases.filter { $0.accepte(n) }.count } == [1, 1, 1, 1, 1], "chaque nombre de visages entre dans une seule catégorie")
+
     titre("Photos semblables")
     // A ressemble à B, B à C, mais pas A à C : l'ancienne version les mettait ensemble et proposait de jeter C
     let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, v: empreinte([k: 1, k + 1: 1])) }
@@ -164,6 +188,36 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier(bib.journal().count == 2, "tout est dans l'historique")
     bib.annuler()
     verifier(bib.asset(ids[0]) == nil, "annuler après une suppression ne casse rien")
+
+    titre("Trier par personne")
+    let pers = Personnes(), ana = Analyse()
+    ana.suivre(bib, auto: false)
+    for _ in 0..<400 where !ana.pret { try await Task.sleep(for: .milliseconds(20)) }
+    await pers.suivre(bib, ana, actif: true)
+    func demo(_ q: Set<Int>, _ ok: (Set<Int>) -> Bool) -> Set<String> { Set(bib.tous.filter { ok(Set((bib.asset($0) as! ElementDemo).gens)) }) }
+    // à quel personnage dessiné correspond chaque personne trouvée ?
+    func qui(_ g: Int) -> String? { pers.liste.first { $0.photos == demo([g]) { $0.contains(g) } }?.id }
+    let emma = qui(0), noah = qui(1)
+    verifier(emma != nil && noah != nil, "chaque personne a exactement ses photos")
+    if let emma, let noah {
+        verifier(Set(bib.ids(.personnes([emma, noah], .ensemble))) == demo([0, 1]) { $0.isSuperset(of: [0, 1]) }, "deux personnes ensemble")
+        verifier(Set(bib.ids(.personnes([emma, noah], .seules))) == demo([0, 1]) { $0 == [0, 1] }, "elles seulement, personne d'autre")
+        verifier(Set(bib.ids(.personnes([emma, noah], .uneAuMoins))) == demo([0, 1]) { !$0.isDisjoint(with: [0, 1]) }, "au moins l'une des deux")
+        verifier(Set(bib.ids(.personnes([emma], .seules))) == demo([0]) { $0 == [0] }, "quelqu'un seul sur la photo")
+        verifier(bib.file(.tout, Filtre(visages: .aucun)).isEmpty, "une photo pas encore analysée ne passe pas pour une photo sans personne")
+        verifier([NombreVisages.un, .deux, .groupe].allSatisfy { v in Set(bib.file(.tout, Filtre(visages: v))) == Set(bib.tous.filter { id in bib.choix(id) == nil && bib.asset(id)!.mediaType == .image && v.accepte((bib.asset(id) as! ElementDemo).gens.count) }) }, "le filtre par nombre de visages ne garde que les bonnes photos")
+        verifier(bib.comptes(Filtre())["p" + emma] == bib.reste(.personnes([emma], .ensemble), Filtre()), "le nombre affiché est celui que l'on triera")
+        pers.nommer(emma, " Emma ", bib)
+        verifier(bib.titre(.personnes([emma], .ensemble)) == "Emma", "le nom devient le titre du tri")
+        let union = Set(bib.ids(.personnes([emma, noah], .uneAuMoins)))
+        let reste = pers.reunir([noah, emma], bib)
+        verifier(reste == emma && pers.personne(emma)?.photos == union && pers.personne(noah) == nil && pers.personne(emma)?.nom == "Emma", "deux groupes réunis : une seule personne, avec son nom")
+        let relu = Personnes()
+        await relu.suivre(bib, ana, actif: true)
+        verifier(relu.personne(emma)?.photos == union && relu.personne(emma)?.nom == "Emma", "tout se retrouve au prochain lancement")
+    }
+    pers.effacer(bib)
+    verifier(pers.liste.isEmpty && bib.gens.photos.isEmpty, "effacer oublie tout")
 
     titre("Versions préparées")
     let reg = Reglage(qualite: 70, cote: 0)

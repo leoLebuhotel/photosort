@@ -7,6 +7,7 @@ struct Accueil: View {
     @Environment(Bibliotheque.self) private var biblio
     @Environment(Analyse.self) private var analyse
     @Environment(Atelier.self) private var atelier
+    @Environment(Personnes.self) private var personnes
     @Environment(Navigation.self) private var nav
     @AppStorage("accueil.albums") private var albumsOuverts = false
     @State private var recherche = ""
@@ -20,6 +21,7 @@ struct Accueil: View {
                 reglages
                 carteTout(c["tout"] ?? 0)
                 raccourcis(c)
+                if personnes.visible && !personnes.montrees.isEmpty { gens(c) }
                 if biblio.types.contains(where: { !$0.ids.isEmpty }) { types(c) }
                 if biblio.albums.contains(where: { !$0.ids.isEmpty }) { albums(c) }
                 annees(c)
@@ -68,6 +70,7 @@ struct Accueil: View {
         @Bindable var nav = nav
         var autres = nav.filtre
         autres.media = .tout
+        autres.visages = nil
         return Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
             GridRow {
                 Text("Show").foregroundStyle(.secondary)
@@ -77,13 +80,23 @@ struct Accueil: View {
                 Text("Order").foregroundStyle(.secondary)
                 Picker("Order", selection: $nav.filtre.ordre) { ForEach(Ordre.allCases) { Text($0.court).tag($0) } }.pickerStyle(.segmented).labelsHidden()
             }
+            if personnes.visible && !biblio.gens.nombre.isEmpty {
+                GridRow {
+                    Text("Faces").foregroundStyle(.secondary)
+                    Picker("Faces", selection: $nav.filtre.visages) {
+                        Text("Any").tag(NombreVisages?.none)
+                        ForEach(NombreVisages.allCases) { v in Text(v.court).accessibilityLabel(v.titre).tag(NombreVisages?.some(v)) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().help("How many people are in the photo")
+                }
+            }
             if autres.actif {       // réglé pendant le tri : on le dit, sinon les nombres surprennent
                 GridRow {
                     Text("Filter").foregroundStyle(.secondary)
                     HStack {
                         Text("Some items are hidden by the filter.").font(.callout)
                         Spacer()
-                        Button("Clear Filter") { nav.filtre = Filtre(media: nav.filtre.media, ordre: nav.filtre.ordre) }
+                        Button("Clear Filter") { nav.filtre = Filtre(media: nav.filtre.media, ordre: nav.filtre.ordre, visages: nav.filtre.visages) }
                     }
                 }
             }
@@ -146,6 +159,37 @@ struct Accueil: View {
     }
 
     // MARK: - D'où
+
+    /// Les personnes que l'on voit le plus : un clic, et l'on trie leurs photos. Pour en choisir plusieurs : la page complète.
+    private func gens(_ c: [String: Int]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("People").font(.headline)
+                Spacer()
+                Button("Choose Several, See All") { nav.destination = .personnes }.buttonStyle(.link)
+            }
+            HStack(spacing: 6) {
+                ForEach(personnes.montrees.prefix(7)) { p in
+                    let n = c["p" + p.id] ?? 0
+                    Button { trier(.personnes([p.id], .ensemble)) } label: {
+                        VStack(spacing: 4) {
+                            Portrait(personne: p, taille: 64)
+                            Text(p.nom ?? " ").font(.caption.weight(.medium)).lineLimit(1)
+                            Text(n == 0 ? "Nothing left" : "\(Format.nombre(n)) left").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(n == 0)
+                    .opacity(n == 0 ? 0.5 : 1)
+                    .help("Sort the photos of this person")
+                }
+            }
+            .padding(12)
+            .fondCarte()
+        }
+    }
 
     private func types(_ c: [String: Int]) -> some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -22,6 +22,8 @@ struct Infos: View {
                 if albums.isEmpty { Text("Not in an album").foregroundStyle(.secondary) }
                 ForEach(albums) { Text($0.titre) }
             }
+            let noms = biblio.gens.noms.filter { biblio.gens.photos[$0.key]?.contains(asset.localIdentifier) == true }.values.sorted()
+            if !noms.isEmpty { Section("People") { Text(noms.formatted(.list(type: .and).locale(Format.langue))) } }
             if let t = textes, !t.vide {
                 Section("Caption") {
                     if !t.description.isEmpty { Text(t.description) }

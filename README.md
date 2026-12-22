@@ -13,6 +13,7 @@ It can also:
 - find duplicates, similar shots, blurry photos, old screenshots, handwritten notes and photos of slides
 - open similar photos in a grid and choose which ones to keep, delete or compress
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
+- sort by person, or by several people together, with faces recognized on your Mac
 - sort just one year, one album, one type of photo, or start with the biggest files
 
 ![Choosing between similar photos](images/similar.jpg)

@@ -66,7 +66,8 @@ struct Tri: View {
     }
 
     private var suggestion: Raison? { if case let .suggestion(r) = source { r } else { nil } }
-    private func sortir() { nav.destination = suggestion == nil ? .accueil : .suggestions }
+    private var parPersonne: Bool { if case .personnes = source { true } else { false } }
+    private func sortir() { nav.destination = suggestion != nil ? .suggestions : parPersonne ? .personnes : .accueil }
 
     /// Les suggestions gardent leur ordre : les plus sûres d'abord. Le filtre et l'ordre du tri ne s'y appliquent pas.
     private func charger() -> [String] { suggestion.map { analyse.suggestions($0, biblio) } ?? biblio.file(source, nav.filtre) }
@@ -415,6 +416,7 @@ struct Tri: View {
     @ToolbarContentBuilder private var outils: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if lot != nil { Button { reculer() } label: { Label("Back", systemImage: "chevron.left") }.help(surGrille ? "Back to the main photo (Esc)" : "Back to the grid (Esc)") }
+            else if parPersonne { Button { sortir() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to People (Esc)") }
             else if suggestion == nil { Button { sortir() } label: { Label("Home", systemImage: "chevron.left") }.help("Back to Home (Esc)") }
             else { Button { sortir() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to Suggestions (Esc)") }
         }
@@ -818,6 +820,12 @@ struct FiltreBouton: View {
                     Picker("Size", selection: $nav.filtre.tailleMin) {
                         Text("Any").tag(Int64(0))
                         ForEach([5, 20, 100, 500].map { Int64($0) * 1_000_000 }, id: \.self) { Text("Over \(Format.taille($0))").tag($0) }
+                    }
+                    if Reconnaissance.possible {
+                        Picker("Faces", selection: $nav.filtre.visages) {
+                            Text("Any").tag(NombreVisages?.none)
+                            ForEach(NombreVisages.allCases) { Text($0.titre).tag(NombreVisages?.some($0)) }
+                        }
                     }
                     Toggle("Not in an album", isOn: $nav.filtre.horsAlbum)
                     Toggle("Hide favorites", isOn: $nav.filtre.sansFavoris)

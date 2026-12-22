@@ -7,14 +7,16 @@ final class ElementDemo: PHAsset, @unchecked Sendable {
     private var _id = "", _date = Date(), _video = false, _l = 4032, _h = 3024, _genres: PHAssetMediaSubtype = [], _duree = 0.0, _favori = false
     private(set) var graine = 0, variante = 0
     private(set) var fiche = Fiche()
+    /// Les personnages dessinés sur cette photo.
+    private(set) var gens: [Int] = []
 
-    static func creer(_ n: Int, graine: Int, variante: Int, date: Date, video: Bool, portrait: Bool, genres: PHAssetMediaSubtype, favori: Bool, fiche: Fiche) -> ElementDemo {
+    static func creer(_ n: Int, graine: Int, variante: Int, date: Date, video: Bool, portrait: Bool, genres: PHAssetMediaSubtype, favori: Bool, fiche: Fiche, gens: [Int] = []) -> ElementDemo {
         let e = ElementDemo()
         e._id = String(format: "DE300000-0000-0000-0000-%012d/L0/001", n)
         e._date = date; e._video = video; e._genres = genres; e._favori = favori
         (e._l, e._h) = video ? (3840, 2160) : portrait ? (3024, 4032) : (4032, 3024)
         e._duree = video ? Double(2 + graine % 90) : 0
-        e.graine = graine; e.variante = variante; e.fiche = fiche
+        e.graine = graine; e.variante = variante; e.fiche = fiche; e.gens = gens
         return e
     }
 
@@ -35,6 +37,30 @@ final class ElementDemo: PHAsset, @unchecked Sendable {
     override var location: CLLocation? { graine % 3 == 0 ? CLLocation(latitude: 48.8584, longitude: 2.2945) : nil }
 
     var nom: String { String(format: "IMG_%04d.%@", 1000 + graine * 4 + variante, _video ? "MOV" : "HEIC") }
+
+    /// Où est le visage du personnage de rang `i`, comme le donnerait Vision.
+    func visage(_ i: Int) -> Visage {
+        let e = 1 / Double(gens.count + 1), h = 0.16, l = h * Double(_h) / Double(_l)
+        return Visage(x: e * Double(i + 1) + Double(variante) * 0.01, y: 0.42 + 0.03 * Double((gens[i] + i) % 3), l: l, h: h, q: 0.6 - 0.02 * Double(variante))
+    }
+
+    /// Un visage simple, toujours pareil pour la même personne : peau, cheveux, haut.
+    private func dessinerGens(_ c: CGContext, _ L: Double, _ H: Double) {
+        let peaux: [(Double, Double, Double)] = [(0.98, 0.83, 0.71), (0.55, 0.36, 0.25), (0.89, 0.69, 0.53), (0.75, 0.53, 0.38), (0.97, 0.87, 0.78), (0.42, 0.27, 0.18)]
+        let cheveux: [(Double, Double, Double)] = [(0.35, 0.2, 0.1), (0.08, 0.07, 0.07), (0.85, 0.65, 0.3), (0.15, 0.1, 0.08), (0.7, 0.3, 0.12), (0.2, 0.2, 0.22)]
+        let hauts: [(Double, Double, Double)] = [(0.85, 0.25, 0.3), (0.2, 0.5, 0.85), (0.2, 0.65, 0.45), (0.95, 0.7, 0.2), (0.5, 0.35, 0.8), (0.25, 0.3, 0.38)]
+        func teinte(_ t: (Double, Double, Double)) { c.setFillColor(CGColor(srgbRed: t.0, green: t.1, blue: t.2, alpha: 1)) }
+        for (i, g) in gens.enumerated() {
+            let v = visage(i), x = v.x * L, y = v.y * H, r = v.h * H / 2, k = g % 6
+            teinte(hauts[k]); c.fillEllipse(in: CGRect(x: x - r * 1.9, y: y - r * 5.2, width: r * 3.8, height: r * 4.2)); c.fill(CGRect(x: x - r * 1.9, y: 0, width: r * 3.8, height: max(0, y - r * 3.1)))
+            teinte(peaux[k]); c.fill(CGRect(x: x - r * 0.35, y: y - r * 1.5, width: r * 0.7, height: r))
+            teinte(cheveux[k]); c.fillEllipse(in: CGRect(x: x - r * 1.12, y: y - r * (g % 2 == 0 ? 1.5 : 0.5), width: r * 2.24, height: r * (g % 2 == 0 ? 2.75 : 1.75)))
+            teinte(peaux[k]); c.fillEllipse(in: CGRect(x: x - r * 0.88, y: y - r * 1.05, width: r * 1.76, height: r * 1.95))
+            teinte((0.12, 0.1, 0.1)); for s in [-1.0, 1.0] { c.fillEllipse(in: CGRect(x: x + s * r * 0.36 - r * 0.09, y: y - r * 0.05, width: r * 0.18, height: r * 0.22)) }
+            c.setStrokeColor(CGColor(srgbRed: 0.6, green: 0.2, blue: 0.2, alpha: 1)); c.setLineWidth(r * 0.09); c.setLineCap(.round)
+            c.addArc(center: CGPoint(x: x, y: y - r * 0.35), radius: r * 0.34, startAngle: .pi * 1.15, endAngle: .pi * 1.85, clockwise: false); c.strokePath()
+        }
+    }
 
     /// Un paysage dessiné : même graine, même lieu ; la variante bouge un peu le cadre.
     func image(_ cote: Int) -> CGImage? {
@@ -71,7 +97,17 @@ final class ElementDemo: PHAsset, @unchecked Sendable {
             c.setFillColor(teinte(0.36 + t * 0.05, 0.6, 0.22 * v))
             c.move(to: CGPoint(x: ax - ah * 0.22, y: ay)); c.addLine(to: CGPoint(x: ax, y: ay + ah)); c.addLine(to: CGPoint(x: ax + ah * 0.22, y: ay)); c.fillPath()
         }
+        dessinerGens(c, L, H)
         return c.makeImage()
+    }
+
+    /// Les empreintes de visage des personnages : proches pour une même personne, comme les vraies.
+    func visages() -> [VisageVu] {
+        gens.enumerated().map { i, g in
+            var a = SystemeFixe(UInt64(g) &* 104_729 &+ 3), b = SystemeFixe(UInt64(graine * 16 + variante) &* 31 &+ UInt64(g))
+            let v = (0..<Reconnaissance.dimension).map { _ in Float.random(in: -1...1, using: &a) + Float.random(in: -0.3...0.3, using: &b) }
+            return VisageVu(photo: _id, place: visage(i), v: Reconnaissance.norme(v))
+        }
     }
 }
 
@@ -98,7 +134,7 @@ enum Demo {
                 if live { genres.insert(.photoLive) }
                 if k % 10 == 7 { genres.insert(.photoDepthEffect) }
                 if k % 14 == 5 && !video { genres.insert(.photoScreenshot) }
-                l.append(ElementDemo.creer(n, graine: k, variante: v, date: jour.addingTimeInterval(Double(v) * 7), video: video, portrait: k % 4 == 1, genres: genres, favori: k % 12 == 2, fiche: f))
+                l.append(ElementDemo.creer(n, graine: k, variante: v, date: jour.addingTimeInterval(Double(v) * 7), video: video, portrait: k % 4 == 1, genres: genres, favori: k % 12 == 2, fiche: f, gens: video ? [] : [[], [0], [0, 1], [], [1], [0, 2, 3], [2], [], [0, 1, 2], [4], [], [3, 4], [0], [5]][k % 14]))
             }
         }
         l.sort { $0.creationDate! > $1.creationDate! }

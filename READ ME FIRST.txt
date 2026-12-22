@@ -46,6 +46,15 @@ back to the grid. "Next Photo" (Return) saves everything, and a single undo reve
 You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
 
 
+PEOPLE
+------
+Photo Sort groups photos by person, on your Mac only. On the home page, click a face to sort that person's photos.
+In "People" (Cmd-6), click several faces, then choose: All Together, Only Them, or At Least One of Them.
+You can add a name, put two groups together ("Same Person"), or right-click to hide someone. Photos isn't changed.
+The filter button can also keep only photos with no one, one person, two, or a group.
+To turn this off or erase it: Settings (Cmd-comma).
+
+
 COMPRESS
 --------
 Left, right    go from one setting to the next (or 1 to 9)    Up, down    the quality, in "Custom"

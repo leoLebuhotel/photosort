@@ -142,12 +142,34 @@ struct Filtre: Hashable, Codable {
     var sansFavoris = false
     var tailleMin: Int64 = 0
     var annee: Int? = nil
+    var visages: NombreVisages? = nil       // facultatif : les filtres enregistrés avant n'en ont pas
 
-    var actif: Bool { media != .tout || horsAlbum || sansFavoris || tailleMin > 0 || annee != nil }
+    var actif: Bool { media != .tout || horsAlbum || sansFavoris || tailleMin > 0 || annee != nil || visages != nil }
 }
+
+/// Combien de visages sur la photo.
+enum NombreVisages: String, CaseIterable, Identifiable, Hashable, Codable {
+    case aucun, un, deux, groupe
+    var id: String { rawValue }
+    var titre: String {
+        switch self {
+        case .aucun: return String(localized: "No One")
+        case .un: return String(localized: "One Person")
+        case .deux: return String(localized: "Two People")
+        case .groupe: return String(localized: "Three or More")
+        }
+    }
+    /// Pour les boutons côte à côte de l'accueil.
+    var court: String { switch self { case .aucun: String(localized: "None"); case .un: "1"; case .deux: "2"; case .groupe: "3+" } }
+    func accepte(_ n: Int) -> Bool { switch self { case .aucun: n == 0; case .un: n == 1; case .deux: n == 2; case .groupe: n >= 3 } }
+}
+
+/// Plusieurs personnes choisies : toutes sur la photo, elles et personne d'autre, ou au moins l'une d'elles.
+enum Reunion: String, Hashable { case ensemble, seules, uneAuMoins }
 
 /// Où l'on pioche.
 enum Source: Hashable {
+    case personnes([String], Reunion)
     case tout
     case annee(Int)
     case mois(Int, Int)
@@ -167,6 +189,7 @@ enum Source: Hashable {
         case .gardees: return "gardees"
         case let .suggestion(r): return "s" + r.rawValue
         case .ceJour: return "cejour"
+        case let .personnes(l, r): return "p" + r.rawValue + l.joined(separator: "+")
         }
     }
 }
@@ -219,6 +242,7 @@ enum Destination: Hashable {
     case suggestion(Raison)
     case espace
     case semblables
+    case personnes
     case revue
     case historique
 }

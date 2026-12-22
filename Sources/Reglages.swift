@@ -16,7 +16,10 @@ private struct General: View {
     @Environment(Bibliotheque.self) private var biblio
     @Environment(Analyse.self) private var analyse
     @AppStorage("analyseAuto") private var auto = true
+    @Environment(Personnes.self) private var personnes
+    @AppStorage(Personnes.cle) private var parPersonne = true
     @AppStorage("compresser1080") private var petites = false
+    @State private var effacer = false
     @AppStorage("rappel") private var rappel = false
     @AppStorage("rappelHeure") private var heure = 19
     @State private var refuse = false
@@ -33,6 +36,21 @@ private struct General: View {
                     }
                 }
             } footer: { Text("Photos are analyzed on this Mac, in the background. It pauses in Low Power Mode or when the Mac is hot.").font(.caption).foregroundStyle(.secondary) }
+            if Reconnaissance.possible {
+                Section {
+                    Toggle("Group photos by person", isOn: $parPersonne)
+                    if personnes.aDesDonnees {
+                        HStack {
+                            Text("Faces and names").foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Erase…") { effacer = true }
+                        }
+                        .confirmationDialog("Erase the faces and names Photo Sort found?", isPresented: $effacer) {
+                            Button("Erase", role: .destructive) { parPersonne = false; personnes.effacer(biblio) }
+                        } message: { Text("Your photos and your decisions stay. Backups are cleaned too.") }
+                    }
+                } footer: { Text("Faces are compared on this Mac only. Nothing is sent, and Photos isn't changed.").font(.caption).foregroundStyle(.secondary) }
+            }
             Section {
                 Toggle("Offer compression for 1080p videos", isOn: $petites)
             } footer: { Text("When off, videos at 1080p or below keep their full quality.").font(.caption).foregroundStyle(.secondary) }
