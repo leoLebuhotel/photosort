@@ -20,7 +20,9 @@ Flèche haut, Cmd-Z   annuler      aussi loin que vous voulez
 R ou J           photo RAW + JPEG : ne garder que le RAW, ou que le JPEG ; la flèche droite garde les deux
 Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vidéo, Espace : lecture ou pause
 F favori    A ajouter à un album    C comparer avec une semblable    S voir les semblables ensemble
-I infos     L lire une Live Photo   M son
+I infos     M son
+L           Live Photo : retirer l'animation (ou la remettre), puis gardez ou compressez comme d'habitude ; l'image reste.
+            Maintenez L pour revoir l'animation avec le son.
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
@@ -37,7 +39,7 @@ COMPRESSER
 Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    la qualité, dans « Personnalisé »
 A avant ou après      C rideau, à glisser sur l'image          Entrée       valider
 Vidéos : Original 70, 1080p 70, Original 60, 1080p 60 ; P prépare un aperçu de 3 secondes.
-Live Photo : « Photo fixe » retire l'animation et laisse l'image intacte.
+Live Photo : L retire l'animation, quel que soit le réglage ; « Photo fixe » la retire et laisse l'image intacte.
 
 
 SUGGESTIONS

@@ -290,20 +290,26 @@ struct CoucheVideo: NSViewRepresentable {
 struct VueLive: NSViewRepresentable {
     let asset: PHAsset
     let joue: Bool
+    var son = false
 
-    final class Coordinateur { var demande: PHImageRequestID?; var id = ""; var joue = false }
+    final class Coordinateur: NSObject, PHLivePhotoViewDelegate {
+        var demande: PHImageRequestID?; var id = ""; var joue = false
+        /// Tant qu'on la regarde, elle recommence.
+        func livePhotoView(_ v: PHLivePhotoView, didEndPlaybackWith style: PHLivePhotoViewPlaybackStyle) { if joue { v.startPlayback(with: .full) } }
+    }
     func makeCoordinator() -> Coordinateur { Coordinateur() }
 
     func makeNSView(context: Context) -> PHLivePhotoView {
         let v = PHLivePhotoView()
         v.contentMode = .aspectFit
-        v.isMuted = true
+        v.delegate = context.coordinator
         return v
     }
 
     func updateNSView(_ v: PHLivePhotoView, context: Context) {
-        let c = context.coordinator
+        let c = context.coordinator, change = c.joue != joue
         c.joue = joue
+        v.isMuted = !son
         if c.id != asset.localIdentifier && !(asset is ElementDemo) {
             c.id = asset.localIdentifier
             v.livePhoto = nil
@@ -316,10 +322,44 @@ struct VueLive: NSViewRepresentable {
                 if c.joue { v.startPlayback(with: .full) }
             }
         }
-        if joue { v.startPlayback(with: .full) } else { v.stopPlayback() }
+        if change { if joue { v.startPlayback(with: .full) } else { v.stopPlayback() } }
     }
 
     static func dismantleNSView(_ v: PHLivePhotoView, coordinator c: Coordinateur) {
+        c.joue = false
+        v.stopPlayback()
         if let d = c.demande { PHImageManager.default().cancelImageRequest(d) }
     }
+}
+
+/// La touche L : un appui bref retire ou remet l'animation, un appui prolongé la montre avec le son, jusqu'à ce qu'on relâche.
+@MainActor
+@Observable
+final class AppuiLive {
+    private(set) var joue = false
+    @ObservationIgnored private var enfoncee = false
+    @ObservationIgnored private var attente: Task<Void, Never>?
+    static let delai = Duration.milliseconds(300)
+
+    func touche(_ phase: KeyPress.Phases, bref: () -> Void) {
+        if phase == .down {
+            arreter()
+            enfoncee = true
+            attente = Task { [weak self] in
+                try? await Task.sleep(for: Self.delai)
+                if !Task.isCancelled, let self, self.enfoncee { self.joue = true }
+            }
+        } else if phase == .up, enfoncee {
+            let regardait = joue
+            arreter()
+            if !regardait { bref() }
+        }
+    }
+
+    func arreter() { attente?.cancel(); attente = nil; enfoncee = false; if joue { joue = false } }
+}
+
+extension KeyPress {
+    /// Est-ce la touche L, ou celle choisie dans les réglages ? Relâchée, elle compte même si une touche ⌘ est encore enfoncée.
+    @MainActor var estLive: Bool { (phase == .up || modifiers.isDisjoint(with: [.command, .option, .control])) && characters.lowercased() == Action.live.touche }
 }

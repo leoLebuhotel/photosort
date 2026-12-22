@@ -39,7 +39,9 @@ struct Tri: View {
     @State private var principales: Set<String> = []   // photos décidées avec leurs semblables : on y revient en annulant
     @State private var compression: PHAsset?
     @State private var album: PHAsset?
-    @State private var joueLive = false
+    @State private var survolLive = false              // pointeur sur « LIVE » : l'animation joue, sans le son
+    @State private var appui = AppuiLive()             // L maintenue : elle joue, avec le son
+    @State private var fixes: Set<String> = []         // Live Photos dont on retire l'animation, quel que soit le choix qui suit
     @State private var message: String?
     @State private var lecture = LecteurVideo()
     @State private var cle = UUID()
@@ -93,9 +95,14 @@ struct Tri: View {
         .focusable()
         .focused($focus)
         .focusEffectDisabled()
-        .onKeyPress(phases: .down, action: touche)
+        .onKeyPress(phases: .all, action: touche)
+        .overlay(alignment: .top) {
+            if let message { Text(message).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: Capsule()).padding(14).transition(.opacity).allowsHitTesting(false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appui.arreter() }
+        .onChange(of: appui.joue) { if appui.joue && (zoom || compare != nil) { fermer() } }
         .sheet(item: $compression, onDismiss: { focus = true }) { a in
-            PanneauCompression(asset: a) { r in choisir(.compresser, reglage: r, sur: a) }
+            PanneauCompression(asset: a, sansLive: estFixe(a)) { r in choisir(.compresser, reglage: r, sur: a) }
         }
         .sheet(item: $album, onDismiss: { focus = true }) { a in ChoixAlbum(asset: a) { montrer($0) } }
         .onAppear {
@@ -133,9 +140,6 @@ struct Tri: View {
             }
         }
         .overlay(alignment: .bottom) { commandes(a).padding(.bottom, 16).padding(.horizontal, 16) }
-        .overlay(alignment: .top) {
-            if let message { Text(message).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: Capsule()).padding(14).transition(.opacity) }
-        }
         .overlay(alignment: .topTrailing) {
             if (zoom || compare != nil) {
                 Button { fermer() } label: { Image(systemName: "xmark").padding(4) }.buttonStyle(.bordered).buttonBorderShape(.circle).padding(14).help("Close (Esc)").accessibilityLabel("Close")
@@ -153,7 +157,7 @@ struct Tri: View {
                 if a.mediaType == .video { VueVideo(asset: a, lecture: lecture) }
                 else {
                     VueImage(asset: a)
-                    if a.mediaSubtypes.contains(.photoLive) { VueLive(asset: a, joue: joueLive).opacity(joueLive ? 1 : 0).allowsHitTesting(false) }
+                    if a.mediaSubtypes.contains(.photoLive) { VueLive(asset: a, joue: survolLive || appui.joue, son: appui.joue).opacity(survolLive || appui.joue ? 1 : 0).allowsHitTesting(false) }
                 }
             }
             .frame(width: t.width, height: t.height)
@@ -183,7 +187,8 @@ struct Tri: View {
     private func badges(_ a: PHAsset) -> some View {
         HStack(spacing: 6) {
             if a.mediaSubtypes.contains(.photoLive) {
-                Label("LIVE", systemImage: "livephoto").onHover { joueLive = $0 }.help("Hold the pointer here to play the Live Photo (L)")
+                Group { if estFixe(a) { Label("Still Photo", systemImage: "livephoto.slash").foregroundStyle(.orange) } else { Label("LIVE", systemImage: "livephoto") } }
+                    .onHover { survolLive = $0 }.help("Hold the pointer here to play the Live Photo, or hold L to hear it too")
             }
             if biblio.fiche(a).raw > 0 { Text("RAW") }
             if biblio.estFavori(a) { Image(systemName: "heart.fill").accessibilityLabel("Favorite") }
@@ -217,6 +222,12 @@ struct Tri: View {
                     BoutonChoix("RAW", "r.square", .primary, Action.raw.touche.uppercased()) { faire(.raw) }.help("Keep only the RAW, delete the JPEG")
                     BoutonChoix("JPEG", "photo", .primary, Action.jpeg.touche.uppercased()) { faire(.jpeg) }.help("Keep only the JPEG, delete the RAW")
                 }
+                if a.mediaSubtypes.contains(.photoLive) && biblio.fiche(a).raw == 0 {
+                    let fixe = estFixe(a)
+                    BoutonChoix(fixe ? "Live Removed" : "Remove Live", fixe ? "livephoto.slash" : "livephoto", fixe ? .orange : .primary, Action.live.touche.uppercased(), actif: fixe) { faire(.live) }
+                        .disabled(biblio.protegee(a.localIdentifier))
+                        .help(fixe ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L to watch it, with sound.")
+                }
                 BoutonChoix("Keep", "checkmark", .green, "→", actif: marque == .garder) { choisir(.garder) }
                 if date {
                     Divider().frame(height: 26)
@@ -240,6 +251,21 @@ struct Tri: View {
         if biblio.protegee(a.localIdentifier) { return String(localized: "Protected: never compressed") }
         return a.hasAdjustments ? String(localized: "Edited in Photos: keeping one file would lose the edit.") : nil
     }
+
+    /// L'animation de cette Live Photo sera-t-elle retirée ?
+    private func estFixe(_ a: PHAsset) -> Bool { (lot?.fixes ?? fixes).contains(a.localIdentifier) }
+
+    /// L : retire l'animation, ou la remet. Rien n'est enregistré avant le choix qui suit : garder, ou compresser.
+    private func basculerLive(_ a: PHAsset) {
+        let id = a.localIdentifier
+        guard a.mediaSubtypes.contains(.photoLive) else { return montrer(String(localized: "Not a Live Photo")) }
+        if biblio.protegee(id) { return montrer(String(localized: "Protected: never compressed")) }
+        if biblio.fiche(a).raw > 0 { return montrer(String(localized: "RAW photo: keep only the RAW or the JPEG instead")) }
+        if lot != nil { lot?.basculerFixe(id) } else if fixes.remove(id) == nil { fixes.insert(id) }
+        montrer(estFixe(a) ? String(localized: "The motion will be removed, the picture stays") : String(localized: "The motion is kept"))
+    }
+
+    private func taireLive() { appui.arreter(); survolLive = false }
 
     private func semblables(_ a: PHAsset) -> [PHAsset] {
         let id = a.localIdentifier
@@ -320,10 +346,10 @@ struct Tri: View {
     private func elements(_ l: Lot) -> [PHAsset] { l.ids.compactMap { biblio.asset($0) } }
 
     private func grille(_ l: Lot) -> some View {
-        GrilleLot(lot: l, elements: elements(l), survol: $survol) { ouvrir($0) } marquer: { a, c in
+        GrilleLot(lot: l, elements: elements(l), survol: $survol, ouvrir: { ouvrir($0) }, joue: appui.joue) { a, c in
             focus = true
             if c == .compresser { compression = a } else { choisir(c, sur: a) }
-        } tout: { c in lot?.tout(c); focus = true } quitter: { quitterLot() } valider: { validerLot() }
+        } fixer: { basculerLive($0); focus = true } tout: { c in lot?.tout(c); focus = true } quitter: { quitterLot() } valider: { validerLot() }
     }
 
     private func ouvrirLot() {
@@ -336,7 +362,7 @@ struct Tri: View {
         fermer()
         survol = nil
         Images.prechauffer([a] + s, pixels: 1024)
-        lot = Lot(principale: id, ids: s.map(\.localIdentifier), doublons: double != nil, meilleure: g?.meilleure, deja: biblio.decisions)
+        lot = Lot(principale: id, ids: s.map(\.localIdentifier), doublons: double != nil, meilleure: g?.meilleure, deja: biblio.decisions, fixes: fixes)
         nav.annulerBrouillon = { annuler() }
     }
 
@@ -344,17 +370,17 @@ struct Tri: View {
         focus = true
         lot?.vue = a.localIdentifier
         survol = nil
-        joueLive = false; debutZoom = nil; decale = .zero
+        taireLive(); debutZoom = nil; decale = .zero
         if compare != nil { compare = autre(a) }
     }
 
-    private func retourGrille() { fermer(); joueLive = false; decale = .zero; lot?.vue = nil }
+    private func retourGrille() { fermer(); taireLive(); decale = .zero; lot?.vue = nil }
 
     /// Sans rien enregistrer : les choix suivants ne concernent plus que la photo du tri.
     private func quitterLot() {
         guard lot != nil else { return }
         fermer()
-        joueLive = false; decale = .zero
+        taireLive(); decale = .zero
         survol = nil
         lot = nil
         nav.annulerBrouillon = nil
@@ -476,7 +502,8 @@ struct Tri: View {
     private func fermer() { zoom = false; compare = nil; focus = true }
 
     private func touche(_ k: KeyPress) -> KeyPress.Result {
-        guard k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        if k.estLive { appui.touche(k.phase) { faire(.live) }; return .handled }
+        guard k.phase == .down, k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
         switch k.key {
         case .leftArrow: choisir(.jeter)
         case .rightArrow: choisir(.garder)
@@ -507,7 +534,7 @@ struct Tri: View {
         guard !pause else { return }
         if a == .semblables { if lot == nil { ouvrirLot() } else if surGrille { quitterLot() } else { retourGrille() }; return }
         guard let c = cible else { return }
-        if surGrille && [.zoom, .comparer, .infos, .live, .lecture, .son].contains(a) {     // depuis la grille : d'abord l'ouvrir en grand
+        if surGrille && [.zoom, .comparer, .infos, .lecture, .son].contains(a) {     // depuis la grille : d'abord l'ouvrir en grand
             ouvrir(c)
             if a == .infos { nav.infos = true; return }
             if a != .comparer { return }
@@ -523,7 +550,7 @@ struct Tri: View {
         case .comparer: if compare != nil { fermer() } else { zoom = false; compare = autre(c); if compare == nil { montrer(String(localized: "No similar photo")) } }
         case .semblables: break
         case .infos: nav.infos.toggle()
-        case .live: joueLive.toggle()
+        case .live: basculerLive(c)
         case .lecture: lecture.basculer()
         case .son: lecture.muet.toggle()
         }
@@ -549,7 +576,7 @@ struct Tri: View {
         if surGrille { lot?.marquer(id, c, reglage: reglage); return }
         if !calme { partants.append(Partant(asset: a, sens: c)) }
         decale = .zero
-        zoom = false; compare = nil; joueLive = false
+        zoom = false; compare = nil; taireLive()
         if lot != nil {
             lot?.marquer(id, c, reglage: reglage)
             lot?.avancer()
@@ -557,7 +584,10 @@ struct Tri: View {
         }
         // elle a des semblables que l'on garde : elle n'était pas mauvaise, le modèle ne doit pas l'apprendre
         let raison: Raison? = c != .jeter ? nil : semblables(a).contains { biblio.choix($0) != .jeter } ? .semblable : suggestion
-        let d = Decision(choix: c, reglage: reglage, raison: raison)
+        // sans animation : gardée, l'image reste intacte ; compressée, le panneau l'a déjà pris en compte
+        let fixe = c == .garder && fixes.contains(id)
+        if c == .compresser, let r = reglage, r.garde == nil { if r.sansLive == true { fixes.insert(id) } else { fixes.remove(id) } }
+        let d = Decision(choix: fixe ? .compresser : c, reglage: fixe ? .fixe : reglage, raison: raison)
         biblio.decider(id, d)
         compter(a, d)
         avancer()

@@ -135,7 +135,6 @@
 "Group %@ of %@" = "Groupe %@ sur %@";
 "Hide favorites" = "Masquer les favoris";
 "History" = "Historique";
-"Hold the pointer here to play the Live Photo (L)" = "Laissez le pointeur ici pour lire la Live Photo (L)";
 "Identical to the eye" = "Identique à l’œil";
 "If Photos had recognized people in them, it will have to recognize them again." = "Si Photos y avait reconnu des personnes, il devra les reconnaître à nouveau.";
 "Info" = "Infos";
@@ -151,7 +150,6 @@
 "Keep the JPEG, untouched" = "Garder le JPEG, inchangé";
 "Keep the Original" = "Garder l’original";
 "Keep the RAW, untouched" = "Garder le RAW, inchangé";
-"Keep the motion (%@)" = "Garder l’animation (%@)";
 "Keep the whole group (→)" = "Garder tout le groupe (→)";
 "Kept" = "Gardée";
 "Kind" = "Genre";
@@ -230,7 +228,6 @@
 "Photos you mark to delete wait here until you confirm." = "Les photos à supprimer attendent ici votre accord.";
 "Picture unchanged" = "Image inchangée";
 "Play" = "Lire";
-"Play Live Photo" = "Lire la Live Photo";
 "Play or Pause" = "Lecture ou pause";
 "Play or pause (Space)" = "Lecture ou pause (Espace)";
 "Poor" = "Mauvaise";
@@ -456,3 +453,15 @@
 "This photo and the similar ones: %@" = "Cette photo et ses semblables : %@";
 "This photo and its duplicates: %@" = "Cette photo et ses doublons : %@";
 "Similar photo %@ of %@" = "Photo semblable %@ sur %@";
+"Remove Live Photo Motion" = "Retirer l’animation Live";
+"Hold the pointer here to play the Live Photo, or hold L to hear it too" = "Laissez le pointeur ici pour lire la Live Photo, ou maintenez L pour l’entendre aussi";
+"Remove Live" = "Retirer Live";
+"Live Removed" = "Live retiré";
+"Remove the motion, keep the picture (L). Hold L to watch it, with sound." = "Retirer l’animation, garder la photo (L). Maintenez L pour la voir, avec le son.";
+"The motion will be removed. Click to keep it (L)." = "L’animation sera retirée. Cliquez pour la garder (L).";
+"The motion will be removed, the picture stays" = "L’animation sera retirée, la photo reste";
+"The motion is kept" = "L’animation est gardée";
+"Not a Live Photo" = "Ce n’est pas une Live Photo";
+"RAW photo: keep only the RAW or the JPEG instead" = "Photo RAW : gardez plutôt seulement le RAW ou le JPEG";
+"Remove the Live Photo motion (%@)" = "Retirer l’animation Live (%@)";
+"L to remove · hold L to watch, with sound" = "L pour retirer · maintenir L pour voir, avec le son";

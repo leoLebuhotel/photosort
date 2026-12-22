@@ -57,6 +57,7 @@ cd photosort
 | A | Ajouter à un album |
 | C | Comparer avec une photo semblable |
 | S | Voir les semblables ensemble |
+| L | Live Photo : retirer l'animation, ou maintenir pour la voir avec le son |
 | I | Infos |
 | Échap | Retour à l'accueil |
 

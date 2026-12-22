@@ -70,6 +70,41 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     lot.avancer()
     verifier(lot.vue == nil, "… puis on revient à la grille")
 
+    titre("Live Photo : retirer l'animation")
+    var lf = Lot(principale: "a", ids: ["b", "c", "d"], deja: ["d": Decision(choix: .compresser, reglage: .fixe)])
+    let quatre: Set<String> = ["a", "b", "c", "d"]
+    verifier(lf.etat("d") == .garder && lf.fixes == ["d"] && lf.decisions(presents: quatre)["d"] == nil, "déjà fixe : montrée gardée sans animation, pas réécrite")
+    lf.basculerFixe("a")
+    verifier(lf.decisions(presents: quatre)["a"]?.reglage == .fixe, "gardée sans animation : l'image reste intacte")
+    lf.marquer("a", .compresser, reglage: Reglage(qualite: 70, cote: 0, sansLive: true))
+    lf.basculerFixe("a")
+    verifier(lf.decisions(presents: quatre)["a"]?.reglage == Reglage(qualite: 70, cote: 0), "compressée : l'animation se remet sans toucher à la qualité")
+    lf.basculerFixe("a")
+    verifier(lf.decisions(presents: quatre)["a"]?.reglage == Reglage(qualite: 70, cote: 0, sansLive: true), "… et se retire de même")
+    lf.marquer("a", .jeter)
+    verifier(lf.decisions(presents: quatre)["a"]?.choix == .jeter, "supprimée : supprimée, avec ou sans animation")
+    lf.marquer("b", .compresser, reglage: .seul(.jpeg)); lf.basculerFixe("b")
+    verifier(lf.decisions(presents: quatre)["b"]?.reglage == .seul(.jpeg), "JPEG seul : le réglage ne change pas")
+    lf.basculerFixe("d")
+    verifier(lf.decisions(presents: quatre)["d"]?.choix == .garder, "remise sur une photo fixe : simplement gardée, l'original caché d'une retouche aussi")
+    lf.annuler()
+    verifier(lf.fixes.contains("d"), "retirer l'animation s'annule aussi")
+
+    titre("Touche L")
+    let ap = AppuiLive()
+    var brefs = 0
+    ap.touche(.down) { brefs += 1 }; ap.touche(.up) { brefs += 1 }
+    verifier(brefs == 1 && !ap.joue, "appui bref : retire l'animation, sans la jouer")
+    ap.touche(.down) { brefs += 1 }; ap.touche(.repeat) { brefs += 1 }
+    try await Task.sleep(for: .milliseconds(600))
+    let jouait = ap.joue
+    ap.touche(.up) { brefs += 1 }
+    verifier(jouait && !ap.joue && brefs == 1, "maintenue : elle joue jusqu'au relâchement, et rien n'est retiré")
+    ap.touche(.down) { brefs += 1 }; ap.arreter()
+    try await Task.sleep(for: .milliseconds(600))
+    ap.touche(.up) { brefs += 1 }
+    verifier(!ap.joue && brefs == 1, "photo changée ou app quittée pendant l'appui : tout s'arrête")
+
     titre("Photos semblables")
     // A ressemble à B, B à C, mais pas A à C : l'ancienne version les mettait ensemble et proposait de jeter C
     let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, v: empreinte([k: 1, k + 1: 1])) }

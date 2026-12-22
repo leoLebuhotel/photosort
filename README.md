@@ -57,6 +57,7 @@ This runs the tests and puts the app in your Applications folder. macOS may ask 
 | A | Add to an album |
 | C | Compare with a similar photo |
 | S | See the similar photos together |
+| L | Live Photo: remove the motion, or hold to watch it with sound |
 | I | Info |
 | Esc | Back to the home page |
 

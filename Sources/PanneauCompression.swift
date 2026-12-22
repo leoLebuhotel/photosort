@@ -8,11 +8,14 @@ import SwiftUI
 
 struct PanneauCompression: View {
     let asset: PHAsset
+    /// Live Photo : retirer l'animation, quel que soit le réglage de l'image (L).
+    @State var sansLive = false
     let valider: (Reglage) -> Void
     @Environment(Bibliotheque.self) private var biblio
     @Environment(\.dismiss) private var fermer
     @State private var reglage = Reglage(qualite: 70, cote: 0)
     @State private var perso = false
+    @State private var appui = AppuiLive()
     @FocusState private var focus: Bool
     @State private var sources: Compresseur.Sources?
     @State private var telechargement: Double?
@@ -46,6 +49,7 @@ struct PanneauCompression: View {
             VStack(alignment: .leading, spacing: 14) {
                 choix
                 if perso { detail }
+                if fiche.live > 0 && reglage.garde == nil { animation }
                 resultat
                 let p = Compresseur.pertes(asset, reglage, fiche, style: style, appareil: appareil)
                 if !p.isEmpty {
@@ -70,16 +74,19 @@ struct PanneauCompression: View {
         }
         .frame(width: 720)
         .focusable().focused($focus).focusEffectDisabled()
-        .onKeyPress(phases: [.down, .repeat], action: touche)
+        .onKeyPress(phases: .all, action: touche)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appui.arreter() }
+        .onChange(of: sansLive) { suivreLive() }
         .onAppear {
             DispatchQueue.main.async { focus = true }
-            if let p = video ? presets.first : presets.dropFirst().first ?? presets.first { reglage = p.reglage }
-            else { reglage = Reglage(qualite: 70, cote: 0); perso = true }
+            if let p = video ? presets.first : presets.dropFirst().first ?? presets.first { reglage = p.reglage.avec(sansLive: sansLive) }
+            else { reglage = Reglage(qualite: 70, cote: 0).avec(sansLive: sansLive); perso = true }
         }
         .task { if !video { await preparer() } }
         .task(id: reglage) { octets = nil; note = nil; if video { arreterEssai() } else { await mesurer() } }
         .onDisappear {
             arreterEssai()
+            appui.arreter()
             if let sources { Compresseur.nettoyer(sources) }
             if let temporaire { try? FileManager.default.removeItem(at: temporaire) }
         }
@@ -88,7 +95,8 @@ struct PanneauCompression: View {
     // MARK: - Au clavier
 
     private func touche(_ k: KeyPress) -> KeyPress.Result {
-        guard k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        if fiche.live > 0 && k.estLive { appui.touche(k.phase) { if reglage.garde == nil { sansLive.toggle() } }; return .handled }
+        guard k.phase != .up, k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
         let maintenue = k.phase == .repeat       // ↓ encore enfoncée depuis le tri : elle ne doit rien changer ici
         switch k.key {
         case .leftArrow, .rightArrow: if !maintenue { aller(k.key == .leftArrow ? -1 : 1) }
@@ -121,6 +129,7 @@ struct PanneauCompression: View {
             }
             else if let avant { AvantApres(paire: .images(avant, apres), mode: apres == nil ? .avant : voir) }
             else { VueImage(asset: asset).padding(12) }
+            if asset.mediaSubtypes.contains(.photoLive) { VueLive(asset: asset, joue: appui.joue, son: true).opacity(appui.joue ? 1 : 0).allowsHitTesting(false) }
             if let t = telechargement, t < 1 { JaugeICloud(progres: t) } else if calcul { ProgressView().padding(14).background(.regularMaterial, in: Circle()) }
         }
         .overlay(alignment: .bottom) {
@@ -144,7 +153,7 @@ struct PanneauCompression: View {
     private struct Option: Identifiable { let titre: String, detail: String; var octets: Int64?; var reglage: Reglage?; var id: String { titre } }
 
     private var options: [Option] {
-        var l = presets.map { Option(titre: $0.titre, detail: $0.detail, octets: Compresseur.estimer(asset, $0.reglage, fiche), reglage: $0.reglage) }
+        var l = presets.map { Option(titre: $0.titre, detail: $0.detail, octets: Compresseur.estimer(asset, $0.reglage.avec(sansLive: sansLive), fiche), reglage: $0.reglage) }
         if fiche.raw > 0 && fiche.jpeg > 0 && !asset.hasAdjustments {
             l.append(Option(titre: String(localized: "JPEG Only"), detail: String(localized: "Untouched"), octets: fiche.jpeg, reglage: .seul(.jpeg)))
             l.append(Option(titre: String(localized: "RAW Only"), detail: String(localized: "Untouched"), octets: fiche.raw, reglage: .seul(.raw)))
@@ -160,8 +169,22 @@ struct PanneauCompression: View {
 
     private func prendre(_ o: Option) {
         perso = o.reglage == nil
-        if let r = o.reglage { reglage = r } else if reglage.estIntact { reglage = Reglage(qualite: 70, cote: 0) }
+        if o.reglage == .fixe { sansLive = true }
+        if let r = o.reglage { reglage = r.avec(sansLive: sansLive) } else if reglage.estIntact { reglage = Reglage(qualite: 70, cote: 0).avec(sansLive: sansLive) }
         focus = true
+    }
+
+    /// L'animation remise : une photo « fixe » n'aurait plus rien à alléger, on revient au réglage conseillé.
+    private func suivreLive() {
+        if !sansLive, reglage.intact == true, let o = options.dropFirst().first { prendre(o) } else { reglage = reglage.avec(sansLive: sansLive) }
+    }
+
+    private var animation: some View {
+        HStack(spacing: 10) {
+            Toggle("Remove the Live Photo motion (\(Format.taille(fiche.live)))", isOn: $sansLive).toggleStyle(.checkbox)
+            Spacer()
+            Text("L to remove · hold L to watch, with sound").font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var choix: some View {
@@ -203,12 +226,6 @@ struct PanneauCompression: View {
                     else { Text("12 megapixels").tag(4032); Text("5 megapixels").tag(2560) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            if fiche.live > 0 {
-                GridRow {
-                    Text("Live Photo")
-                    Toggle("Keep the motion (\(Format.taille(fiche.live)))", isOn: Binding(get: { reglage.sansLive != true }, set: { reglage.sansLive = $0 ? nil : true }))
-                }
             }
         }
     }

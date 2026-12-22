@@ -23,6 +23,8 @@ struct Reglage: Codable, Hashable {
     var estIntact: Bool { intact == true || qualite >= 100 }
     static let fixe = Reglage(qualite: 100, cote: 0, sansLive: true, intact: true)
     static func seul(_ g: Garde) -> Reglage { Reglage(qualite: 100, cote: 0, garde: g) }
+    /// Le même réglage, avec ou sans l'animation. RAW ou JPEG seul : elle part de toute façon.
+    func avec(sansLive s: Bool) -> Reglage { var r = self; if garde == nil { r.sansLive = s ? true : nil }; return r }
     static let sansOriginal = Reglage(qualite: 100, cote: 0, intact: true)
 }
 

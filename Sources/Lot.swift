@@ -10,34 +10,60 @@ struct Lot {
     let meilleure: String?
     private let deja: [String: Decision]
     private(set) var choix: [String: Decision]
-    private var avant: [(choix: [String: Decision], vue: String?)] = []
+    private(set) var fixes: Set<String>             // Live Photos dont on retire l'animation, gardées ou compressées
+    private var avant: [(choix: [String: Decision], fixes: Set<String>, vue: String?)] = []
     var vue: String?                    // la photo ouverte en grand ; nil : la grille
 
     /// Tout est gardé au départ, sauf ce qui a déjà un choix.
-    init(principale: String, ids: [String], doublons: Bool = false, meilleure: String? = nil, deja: [String: Decision] = [:]) {
+    init(principale: String, ids: [String], doublons: Bool = false, meilleure: String? = nil, deja: [String: Decision] = [:], fixes: Set<String> = []) {
         self.principale = principale
         self.ids = [principale] + ids.filter { $0 != principale }
         self.doublons = doublons
         self.meilleure = meilleure
         self.deja = deja
-        choix = Dictionary(uniqueKeysWithValues: self.ids.map { ($0, deja[$0] ?? Decision(choix: .garder)) })
+        choix = [:]
+        self.fixes = fixes
+        for id in self.ids { poser(id, deja[id] ?? Decision(choix: .garder)) }
     }
 
     func etat(_ id: String) -> Choix { choix[id]?.choix ?? .garder }
     var peutAnnuler: Bool { !avant.isEmpty }
 
     mutating func marquer(_ id: String, _ c: Choix, reglage: Reglage? = nil) {
-        avant.append((choix, vue))
-        choix[id] = Decision(choix: c, reglage: reglage)
+        avant.append((choix, fixes, vue))
+        poser(id, Decision(choix: c, reglage: reglage))
+    }
+
+    /// Une photo rendue fixe, image intacte, est une photo gardée sans son animation.
+    private mutating func poser(_ id: String, _ d: Decision) {
+        choix[id] = d.reglage == .fixe ? Decision(choix: .garder) : d
+        guard d.choix == .compresser, let r = d.reglage, r.garde == nil else { return }
+        if r.sansLive == true { fixes.insert(id) } else { fixes.remove(id) }
+    }
+
+    /// Retire l'animation d'une Live Photo, ou la remet, quel que soit le choix pour l'image.
+    mutating func basculerFixe(_ id: String) {
+        avant.append((choix, fixes, vue))
+        if fixes.remove(id) == nil { fixes.insert(id) }
+    }
+
+    /// Le choix complet, animation comprise.
+    private func final(_ id: String) -> Decision {
+        let d = choix[id] ?? Decision(choix: .garder)
+        switch d.choix {
+        case .jeter: return d
+        case .garder: return fixes.contains(id) ? Decision(choix: .compresser, reglage: .fixe) : d
+        case .compresser: return fixes.contains(id) ? Decision(choix: .compresser, reglage: (d.reglage ?? Reglage(qualite: 60, cote: 0)).avec(sansLive: true)) : Decision(choix: .compresser, reglage: d.reglage?.avec(sansLive: false))
+        }
     }
 
     /// Tout garder laisse à compresser ce qui l'était.
     mutating func tout(_ c: Choix) {
-        avant.append((choix, vue))
+        avant.append((choix, fixes, vue))
         for id in ids where etat(id) != c && !(c == .garder && etat(id) == .compresser) { choix[id] = Decision(choix: c) }
     }
 
-    mutating func annuler() { if let a = avant.popLast() { (choix, vue) = a } }
+    mutating func annuler() { if let a = avant.popLast() { (choix, fixes, vue) = a } }
 
     /// La photo d'après ; après la dernière, la grille.
     mutating func avancer() { vue = vue.flatMap { ids.firstIndex(of: $0) }.flatMap { ids.indices.contains($0 + 1) ? ids[$0 + 1] : nil } }
@@ -48,12 +74,12 @@ struct Lot {
         let reste = gardees.first { $0 == meilleure } ?? gardees.first ?? l.first { etat($0) == .compresser }
         var m: [String: Decision] = [:]
         for id in l {
-            var d = choix[id] ?? Decision(choix: .garder)
+            var d = final(id)
             if d.choix == .jeter {
                 // aucune ne reste : elle est jetée pour elle-même
                 d.raison = reste == nil ? (id == principale ? raison : nil) : doublons ? .doublon : .semblable
                 d.reference = reste
-            } else if id != principale && d == deja[id] { continue }
+            } else if id != principale, let x = deja[id], x.choix == d.choix, x.reglage == d.reglage { continue }
             m[id] = d
         }
         return m
@@ -66,7 +92,9 @@ struct GrilleLot: View {
     let elements: [PHAsset]
     @Binding var survol: String?
     let ouvrir: (PHAsset) -> Void
+    let joue: Bool                      // L maintenue : la Live Photo sous le pointeur joue
     let marquer: (PHAsset, Choix) -> Void
+    let fixer: (PHAsset) -> Void
     let tout: (Choix) -> Void
     let quitter: () -> Void
     let valider: () -> Void
@@ -100,20 +128,21 @@ struct GrilleLot: View {
         for c in 1...n {
             let l = (s.width - ecart * CGFloat(c - 1)) / CGFloat(c), rangs = (n + c - 1) / c
             let h = (s.height - ecart * CGFloat(rangs - 1)) / CGFloat(rangs)
-            if l < 250 && c > 1 { break }
+            if l < 285 && c > 1 { break }
             let t = min((l - 16) / forme, h - 60)
             if t > mieux.taille { mieux = (c, h, t) }
         }
         if mieux.taille >= 150 { return (mieux.c, mieux.h) }
-        return (max(1, Int((s.width + ecart) / (270 + ecart))), 270)
+        return (max(1, Int((s.width + ecart) / (285 + ecart))), 270)
     }
 
     private func tuile(_ a: PHAsset, _ n: Int) -> some View {
-        let id = a.localIdentifier, e = lot.etat(id), couleur: Color = e == .garder ? .green : e == .jeter ? .red : .blue
+        let id = a.localIdentifier, e = lot.etat(id), live = a.mediaSubtypes.contains(.photoLive), fixe = lot.fixes.contains(id), couleur: Color = e == .garder ? .green : e == .jeter ? .red : .blue
         return VStack(spacing: 8) {
             Button { ouvrir(a) } label: {
                 VueImage(asset: a)
                     .opacity(e == .jeter ? 0.4 : 1)
+                    .overlay { if joue && survol == id && live { VueLive(asset: a, joue: true, son: true).allowsHitTesting(false) } }
                     .overlay(alignment: .topLeading) { marques(a, n).padding(4) }
                     .overlay(alignment: .topTrailing) {
                         if survol == id { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold)).padding(7).background(.regularMaterial, in: Circle()).padding(4) }
@@ -129,6 +158,12 @@ struct GrilleLot: View {
                 BoutonEtat(nil, "arrow.down.right.and.arrow.up.left", .blue, e == .compresser) { marquer(a, .compresser) }
                     .disabled(biblio.protegee(id))
                     .help(biblio.protegee(id) ? "Protected: never compressed" : "Compress (↓)").accessibilityLabel("Compress")
+                if live && biblio.fiche(a).raw == 0 {
+                    BoutonEtat(nil, fixe ? "livephoto.slash" : "livephoto", .orange, fixe) { fixer(a) }
+                        .disabled(biblio.protegee(id))
+                        .help(fixe ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L to watch it, with sound.")
+                        .accessibilityLabel("Remove Live Photo Motion")
+                }
             }
         }
         .padding(8)
@@ -185,7 +220,7 @@ private struct BoutonEtat: View {
                 Image(systemName: icone).fontWeight(.semibold).foregroundStyle(actif ? .white : couleur)
                 if let titre { Text(titre).fontWeight(actif ? .semibold : .regular) }
             }
-            .lineLimit(1).fixedSize(horizontal: titre == nil, vertical: true)
+            .lineLimit(1).minimumScaleFactor(0.8).fixedSize(horizontal: titre == nil, vertical: true)
             .frame(maxWidth: titre == nil ? nil : .infinity)
             .padding(.horizontal, 8).padding(.vertical, 6)
             .foregroundStyle(actif ? .white : .primary)

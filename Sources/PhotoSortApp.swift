@@ -47,7 +47,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .comparer: return String(localized: "Compare with a Similar Photo")
         case .semblables: return String(localized: "See Similar Photos Together")
         case .infos: return String(localized: "Show Info")
-        case .live: return String(localized: "Play Live Photo")
+        case .live: return String(localized: "Remove Live Photo Motion")
         case .lecture: return String(localized: "Play or Pause")
         case .son: return String(localized: "Sound")
         }
@@ -123,6 +123,7 @@ struct Menus: Commands {
             action(.compresser, "k")
             action(.raw, "r")
             action(.jpeg, "j")
+            action(.live, "l", [.command, .shift])
             Divider()
             action(.favori, "l")
             action(.album, "a", [.command, .shift])
