@@ -262,6 +262,10 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     let e = try AVAssetWriter(outputURL: v, fileType: .mov)
     let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1920, AVVideoHeightKey: 1080, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000]])
     let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1920, kCVPixelBufferHeightKey as String: 1080])
+    func info(_ id: AVMetadataIdentifier, _ v: String) -> AVMetadataItem { let m = AVMutableMetadataItem(); m.identifier = id; m.value = v as NSString; m.dataType = kCMMetadataBaseDataType_UTF8 as String; return m }
+    let objectif = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
+    e.metadata = [info(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200")]
+    x.metadata = [info(objectif, "Objectif d'essai")]
     e.add(x); e.startWriting(); e.startSession(atSourceTime: .zero)
     for k in 0..<45 {
         while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
@@ -278,6 +282,12 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     try await Compresseur.encoderVideo(v, q: 50, cote: 1280, sortie: v2, avance: { _ in })
     let i2 = try await Compresseur.infos(v2)
     verifier(i2.l == 1280 && abs(i2.duree - 1.5) < 0.1, "réduite en 720p, durée entière, toutes les images relues")
+    verifier(DatesVideo.lire(v2) == UInt64(ISO8601DateFormatter().date(from: "2025-05-09T23:58:21Z")!.timeIntervalSince1970 + DatesVideo.depuis1904), "la date interne est celle de la prise de vue, pas de la compression")
+    let pv2 = try await AVURLAsset(url: v2).loadTracks(withMediaType: .video).first!, gardes = try await pv2.load(.metadata)
+    verifier(gardes.contains { $0.identifier == objectif && $0.stringValue == "Objectif d'essai" }, "le nom de l'objectif est gardé")
+    try DatesVideo.poser(0, dans: v2)
+    let relue: Void? = try? await Compresseur.verifier(video: v2, original: AVURLAsset(url: v), images: 45, son: false)
+    verifier(DatesVideo.lire(v2) == 0 && relue != nil, "changer la date ne touche pas à l'image")
     let coupee = AVURLAsset(url: v2)
     verifier((try? await Compresseur.verifier(video: v2, original: coupee, images: 200, son: false)) == nil, "des images manquent : refusée")
 

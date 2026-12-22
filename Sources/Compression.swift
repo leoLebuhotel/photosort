@@ -524,6 +524,7 @@ enum Compresseur {
         // la même horloge que l'original : arrondies, les heures d'images très proches se confondent et des images disparaissent
         entreeV.mediaTimeScale = try await piste.load(.naturalTimeScale)
         entreeV.expectsMediaDataInRealTime = false
+        entreeV.metadata = try await piste.load(.metadata)        // l'objectif et son ouverture sont rangés dans la piste, pas dans le fichier
         guard ecrivain.canAdd(entreeV) else { throw ErreurCompression.message(String(localized: "This video can't be encoded.")) }
         ecrivain.add(entreeV)
         let adaptateur = e < 1 ? AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: entreeV, sourcePixelBufferAttributes: [
@@ -571,7 +572,8 @@ enum Compresseur {
         }
 
         // date, lieu, appareil… repris de l'original
-        ecrivain.metadata = try await asset.load(.metadata)
+        let meta = try await asset.load(.metadata)
+        ecrivain.metadata = meta
 
         guard lecteur.startReading() else { throw lecteur.error ?? ErreurCompression.message(String(localized: "This video can't be read.")) }
         guard ecrivain.startWriting() else { throw ecrivain.error ?? ErreurCompression.message(String(localized: "This video can't be encoded.")) }
@@ -628,6 +630,11 @@ enum Compresseur {
         await ecrivain.finishWriting()
         if ecrivain.status != .completed { throw ecrivain.error ?? ErreurCompression.message(String(localized: "This video can't be encoded.")) }
 
+        if extrait == nil {
+            // l'encodeur inscrit l'heure de la compression ; certains logiciels ne lisent que cette date-là
+            let prise = try await meta.first { $0.identifier == .quickTimeMetadataCreationDate }?.load(.dateValue)
+            if let s = prise.map({ UInt64(max(0, $0.timeIntervalSince1970 + DatesVideo.depuis1904)) }) ?? DatesVideo.lire(src) { try DatesVideo.poser(s, dans: sortie) }
+        }
         if extrait == nil { try await verifier(video: sortie, original: asset, images: images.valeur, son: entreeA != nil, arret: arret) }
     }
 
@@ -671,6 +678,71 @@ enum Compresseur {
                 }
             }
         }
+    }
+}
+
+/// Les dates internes d'un fichier MOV ou MP4 (film et pistes), en secondes depuis 1904. Écrites sur place, sans déplacer un octet.
+enum DatesVideo {
+    static let depuis1904: TimeInterval = 2_082_844_800
+
+    /// La date du film ; 0 si l'original n'en a pas.
+    static func lire(_ f: URL) -> UInt64? {
+        guard let h = try? FileHandle(forReadingFrom: f), let (_, d) = try? moov(h), let c = champs(d).first else { return nil }
+        return entier(d, c.place, c.octets)
+    }
+
+    static func poser(_ s: UInt64, dans f: URL) throws {
+        let h = try FileHandle(forUpdating: f)
+        defer { try? h.close() }
+        guard let (debut, d) = try moov(h) else { return }
+        for c in champs(d) where c.octets == 8 || s <= UInt64(UInt32.max) {
+            let o = (0..<c.octets).map { UInt8(truncatingIfNeeded: s >> UInt64(8 * (c.octets - 1 - $0))) }
+            try h.seek(toOffset: debut + UInt64(c.place))
+            try h.write(contentsOf: Data(o + o))            // création, puis modification
+        }
+    }
+
+    private static func entier(_ d: [UInt8], _ i: Int, _ n: Int) -> UInt64 { d[i..<i + n].reduce(0) { $0 << 8 | UInt64($1) } }
+
+    /// Le bloc « moov », qui décrit le film, et sa place dans le fichier.
+    private static func moov(_ h: FileHandle) throws -> (UInt64, [UInt8])? {
+        let fin = try h.seekToEnd()
+        var p: UInt64 = 0
+        while p + 8 <= fin {
+            try h.seek(toOffset: p)
+            let e = [UInt8](try h.read(upToCount: 16) ?? Data())
+            guard e.count >= 8 else { return nil }
+            var t = entier(e, 0, 4), tete: UInt64 = 8
+            if t == 1 { guard e.count == 16 else { return nil }; t = entier(e, 8, 8); tete = 16 } else if t == 0 { t = fin - p }
+            guard t >= tete, t <= fin - p else { return nil }
+            if e[4..<8].elementsEqual("moov".utf8) {
+                guard t < 500_000_000 else { return nil }
+                try h.seek(toOffset: p + tete)
+                return (p + tete, [UInt8](try h.read(upToCount: Int(t - tete)) ?? Data()))
+            }
+            p += t
+        }
+        return nil
+    }
+
+    /// Où sont les dates : mvhd pour le film, tkhd et mdhd pour chaque piste.
+    private static func champs(_ d: [UInt8]) -> [(place: Int, octets: Int)] {
+        var r: [(place: Int, octets: Int)] = []
+        func parcourir(_ a: Int, _ b: Int) {
+            var p = a
+            while p + 8 <= b {
+                let t = Int(entier(d, p, 4)), nom = String(decoding: d[p + 4..<p + 8], as: UTF8.self)
+                guard t >= 8, p + t <= b else { return }
+                switch nom {
+                case "trak", "mdia": parcourir(p + 8, p + t)
+                case "mvhd", "tkhd", "mdhd": if t >= 32 { r.append((p + 12, d[p + 8] == 1 ? 8 : 4)) }
+                default: break
+                }
+                p += t
+            }
+        }
+        parcourir(0, d.count)
+        return r
     }
 }
 
