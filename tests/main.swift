@@ -48,6 +48,28 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier(reprise && garde == "garder", "fichier abîmé : la dernière copie est reprise")
     verifier(try FileManager.default.contentsOfDirectory(atPath: d.path).contains { $0.hasPrefix("damaged-") }, "le fichier abîmé est mis de côté, pas effacé")
 
+    titre("Semblables décidées ensemble")
+    var lot = Lot(principale: "b", ids: ["a", "b", "c", "d"], meilleure: "c", deja: ["d": Decision(choix: .compresser)])
+    let tous: Set<String> = ["a", "b", "c", "d"]
+    verifier(lot.ids == ["b", "a", "c", "d"], "la photo principale est la première, une seule fois")
+    verifier(lot.decisions(presents: tous).values.allSatisfy { $0.choix != .jeter }, "sans rien toucher, rien n'est supprimé")
+    lot.marquer("b", .jeter)
+    var dl = lot.decisions(presents: tous)
+    verifier(dl["b"]?.choix == .jeter && dl["a"]?.choix == .garder, "on peut supprimer la principale et garder une semblable")
+    verifier(dl["b"]?.reference == "c" && dl["b"]?.raison == .semblable, "la supprimée retient la meilleure de celles qui restent")
+    verifier(dl["d"] == nil, "un choix d'avant, non modifié, n'est pas réécrit")
+    verifier(lot.decisions(presents: ["a", "b"])["b"]?.reference == "a", "jamais une photo disparue comme exemplaire gardé")
+    lot.tout(.jeter)
+    dl = lot.decisions(presents: tous, raison: .floue)
+    verifier(dl.count == 4 && dl.values.allSatisfy { $0.choix == .jeter && $0.reference == nil }, "toutes supprimées : aucune ne prétend qu'il en reste une")
+    verifier(dl["b"]?.raison == .floue && dl["a"]?.raison == nil, "… et la raison de la suggestion ne vaut que pour la principale")
+    lot.annuler(); lot.annuler()
+    verifier(lot.etat("b") == .garder && lot.etat("d") == .compresser && !lot.peutAnnuler, "chaque choix du groupe s'annule")
+    lot.vue = "c"; lot.avancer()
+    verifier(lot.vue == "d", "en grand : on passe à la suivante du groupe")
+    lot.avancer()
+    verifier(lot.vue == nil, "… puis on revient à la grille")
+
     titre("Photos semblables")
     // A ressemble à B, B à C, mais pas A à C : l'ancienne version les mettait ensemble et proposait de jeter C
     let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, v: empreinte([k: 1, k + 1: 1])) }

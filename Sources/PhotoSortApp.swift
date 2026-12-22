@@ -45,7 +45,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .album: return String(localized: "Add to Album")
         case .zoom: return String(localized: "Zoom")
         case .comparer: return String(localized: "Compare with a Similar Photo")
-        case .semblables: return String(localized: "Select Similar Photos")
+        case .semblables: return String(localized: "See Similar Photos Together")
         case .infos: return String(localized: "Show Info")
         case .live: return String(localized: "Play Live Photo")
         case .lecture: return String(localized: "Play or Pause")
@@ -87,6 +87,8 @@ final class Navigation {
     /// Posé par l'écran de tri quand une photo est affichée.
     @ObservationIgnored private var executant: (cle: UUID, f: (Action) -> Void)?
     private(set) var peutAgir = false
+    /// Posé pendant que l'on choisit parmi des semblables : ⌘Z défait alors ces choix-là, pas ceux d'avant.
+    var annulerBrouillon: (() -> Void)?
 
     init() { filtre = Stockage.deJson(Filtre.self, UserDefaults.standard.string(forKey: "filtre")) ?? Filtre() }
 
@@ -102,8 +104,8 @@ struct Menus: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { annuler { biblio.annuler() } texte: { $0.undo() } }.keyboardShortcut("z").disabled(!biblio.peutAnnuler)
-            Button("Redo") { annuler { biblio.refaire() } texte: { $0.redo() } }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!biblio.peutRefaire)
+            Button("Undo") { annuler { if let f = nav.annulerBrouillon { f() } else { biblio.annuler() } } texte: { $0.undo() } }.keyboardShortcut("z").disabled(nav.annulerBrouillon == nil && !biblio.peutAnnuler)
+            Button("Redo") { annuler { biblio.refaire() } texte: { $0.redo() } }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(nav.annulerBrouillon != nil || !biblio.peutRefaire)
         }
         SidebarCommands()
         CommandGroup(after: .toolbar) {

@@ -535,9 +535,11 @@ final class Bibliotheque {
         return n
     }
 
-    /// Un nouvel élément remplace l'ancien : le choix « gardé » et l'analyse le suivent.
+    /// Un nouvel élément remplace l'ancien : le choix « gardé » le suit, et les photos supprimées à son profit comptent désormais sur lui.
     func remplace(_ ancien: String, par nouveau: String) {
-        poser([ancien: nil, nouveau: Decision(choix: .garder)])
+        var m: [String: Decision?] = [ancien: Decision?.none, nouveau: Decision(choix: .garder)]
+        for (id, var d) in decisions where d.reference == ancien && id != ancien { d.reference = nouveau; m[id] = d }
+        poser(m)
     }
 }
 

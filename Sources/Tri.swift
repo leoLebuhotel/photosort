@@ -34,9 +34,9 @@ struct Tri: View {
     @State private var zoom = false
     @State private var debutZoom: CGPoint?
     @State private var compare: PHAsset?
-    @State private var lies: Set<String> = []          // semblables choisies : elles suivront le choix de la photo affichée
-    @State private var ancre: String?                  // pour choisir une suite avec ⇧
-    @State private var principales: Set<String> = []   // photos affichées quand d'autres ont suivi : on y revient en annulant
+    @State private var lot: Lot?                       // la photo et ses semblables, décidées ensemble
+    @State private var survol: String?                 // dans la grille : la photo sous le pointeur, celle que visent les touches
+    @State private var principales: Set<String> = []   // photos décidées avec leurs semblables : on y revient en annulant
     @State private var compression: PHAsset?
     @State private var album: PHAsset?
     @State private var joueLive = false
@@ -54,6 +54,11 @@ struct Tri: View {
 
     private var sousTitre: String {
         guard courant != nil else { return "" }
+        if let lot {
+            let n = Format.nombre(lot.ids.count)
+            guard let i = lot.vue.flatMap({ lot.ids.firstIndex(of: $0) }) else { return lot.doublons ? String(localized: "This photo and its duplicates: \(n)") : String(localized: "This photo and the similar ones: \(n)") }
+            return String(localized: "Similar photo \(Format.nombre(i + 1)) of \(n)")
+        }
         let n = Format.n(reste, .element)
         return suggestion == nil ? "\(n) · \(nav.filtre.ordre.titre)" : n
     }
@@ -64,19 +69,25 @@ struct Tri: View {
     /// Les suggestions gardent leur ordre : les plus sûres d'abord. Le filtre et l'ordre du tri ne s'y appliquent pas.
     private func charger() -> [String] { suggestion.map { analyse.suggestions($0, biblio) } ?? biblio.file(source, nav.filtre) }
 
-    private var courant: PHAsset? { position < file.count ? biblio.asset(file[position]) : nil }
+    /// La photo du tri, celle dont c'est le tour.
+    private var principale: PHAsset? { position < file.count ? biblio.asset(file[position]) : nil }
+    /// La photo affichée en grand : celle du tri, ou celle que l'on a ouverte dans la grille.
+    private var courant: PHAsset? { lot?.vue.flatMap { biblio.asset($0) } ?? principale }
+    private var surGrille: Bool { lot != nil && lot?.vue == nil }
+    /// Celle que visent les touches et les menus.
+    private var cible: PHAsset? { surGrille ? survol.flatMap { biblio.asset($0) } : courant }
     private var reste: Int { max(0, file.count - position) }
 
     var body: some View {
         Group {
             if let a = courant {
-                if pause { bilanSeance } else { scene(a) }
+                if pause { bilanSeance } else if let lot, lot.vue == nil { grille(lot) } else { scene(a) }
             } else if prete { fini }
         }
         .navigationTitle(biblio.titre(source))
         .navigationSubtitle(sousTitre)
         .toolbar { outils }
-        .inspector(isPresented: Binding(get: { nav.infos && courant != nil }, set: { nav.infos = $0 })) {
+        .inspector(isPresented: Binding(get: { nav.infos && courant != nil && !surGrille }, set: { nav.infos = $0 })) {
             if let a = courant { Infos(asset: a).inspectorColumnWidth(min: 220, ideal: 260, max: 340) }
         }
         .focusable()
@@ -84,7 +95,7 @@ struct Tri: View {
         .focusEffectDisabled()
         .onKeyPress(phases: .down, action: touche)
         .sheet(item: $compression, onDismiss: { focus = true }) { a in
-            PanneauCompression(asset: a) { r in choisir(.compresser, reglage: r) }
+            PanneauCompression(asset: a) { r in choisir(.compresser, reglage: r, sur: a) }
         }
         .sheet(item: $album, onDismiss: { focus = true }) { a in ChoixAlbum(asset: a) { montrer($0) } }
         .onAppear {
@@ -92,11 +103,12 @@ struct Tri: View {
             if !prete { preparer() }
             DispatchQueue.main.async { focus = true }
         }
-        .onDisappear { nav.debrancher(cle); Images.oublier() }
+        .onDisappear { quitterLot(); nav.debrancher(cle); Images.oublier() }
         .onChange(of: nav.filtre) { if suggestion == nil { preparer() } }
         .onChange(of: biblio.l.tous.count) { completer() }
         .onChange(of: biblio.retour.n) { revenir(biblio.retour.ids) }
-        .onChange(of: position) { lies = []; ancre = nil; prechauffer() }
+        .onChange(of: position) { prechauffer() }
+        .onChange(of: principale?.localIdentifier) { quitterLot() }
         .task(id: message) {
             guard message != nil else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -110,7 +122,7 @@ struct Tri: View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             if let compare {
-                Comparer(a: a, b: compare) { self.compare = nil }
+                Comparer(a: a, b: compare, titre: compare.localIdentifier == lot?.principale ? "Main Photo" : "The similar one", bas: 176, etat: lot.map { l in { l.etat($0) } }) { self.compare = nil }
             } else if zoom && a.mediaType == .image {
                 PhotoZoomable(asset: a, debut: debutZoom)
             } else {
@@ -188,28 +200,24 @@ struct Tri: View {
     private func commandes(_ a: PHAsset) -> some View {
         VStack(spacing: 10) {
             if a.mediaType == .video && compare == nil { CommandesVideo(lecture: lecture) }
-            if !semblables(a).isEmpty && !zoom { bande(a) }
+            if let lot { bandeLot(lot) } else if !semblables(a).isEmpty && !zoom { bande(a) }
             // fenêtre étroite : la date s'efface d'abord
             ViewThatFits(in: .horizontal) { boutons(a, date: true); boutons(a, date: false) }
         }
     }
 
     private func boutons(_ a: PHAsset, date: Bool) -> some View {
-            HStack(spacing: 8) {
-                if !lies.isEmpty {
-                    Text("\(Format.nombre(lies.count + 1)) photos").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
-                        .padding(.horizontal, 9).padding(.vertical, 4).background(Color.accentColor, in: Capsule())
-                        .help("Delete or Keep applies to this photo and the selected similar ones")
-                }
-                BoutonChoix("Delete", "trash", .red, "←") { choisir(.jeter) }
-                BoutonChoix("Compress", "arrow.down.right.and.arrow.up.left", .primary, "↓") { faire(.compresser) }
+            let marque = lot?.etat(a.localIdentifier)       // dans le groupe : le choix actuel de cette photo
+            return HStack(spacing: 8) {
+                BoutonChoix("Delete", "trash", .red, "←", actif: marque == .jeter) { choisir(.jeter) }
+                BoutonChoix("Compress", "arrow.down.right.and.arrow.up.left", marque == .compresser ? .blue : .primary, "↓", actif: marque == .compresser) { faire(.compresser) }
                     .disabled(biblio.protegee(a.localIdentifier))
                     .help(biblio.protegee(a.localIdentifier) ? "Protected: never compressed" : "Compress (↓)")
                 if separable(a) == nil {
                     BoutonChoix("RAW", "r.square", .primary, Action.raw.touche.uppercased()) { faire(.raw) }.help("Keep only the RAW, delete the JPEG")
                     BoutonChoix("JPEG", "photo", .primary, Action.jpeg.touche.uppercased()) { faire(.jpeg) }.help("Keep only the JPEG, delete the RAW")
                 }
-                BoutonChoix("Keep", "checkmark", .green, "→") { choisir(.garder) }
+                BoutonChoix("Keep", "checkmark", .green, "→", actif: marque == .garder) { choisir(.garder) }
                 if date {
                     Divider().frame(height: 26)
                     VStack(alignment: .leading, spacing: 1) {
@@ -239,77 +247,149 @@ struct Tri: View {
         return g.filter { $0 != id }.compactMap { biblio.asset($0) }
     }
 
+    /// Sous la photo : un seul bouton, qui ouvre la grille. Les flèches, elles, ne concernent que la photo affichée.
     private func bande(_ a: PHAsset) -> some View {
-        let s = semblables(a), tousJetes = s.allSatisfy { biblio.choix($0) == .jeter }
-        return HStack(spacing: 6) {
-            if tousJetes {
-                Label("The others are marked to delete", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-            } else {
-                Text(analyse.t.doublonDe[a.localIdentifier] == nil ? "Similar" : "Duplicate").font(.caption).foregroundStyle(.secondary)
+        let s = semblables(a), tousJetes = s.allSatisfy { biblio.choix($0) == .jeter }, montrees = s.prefix(8)
+        return Button { ouvrirLot() } label: {
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach(montrees, id: \.localIdentifier) { vignette($0, biblio.choix($0), cote: 44) }
+                    if s.count > montrees.count { Text(verbatim: "+\(s.count - montrees.count)").font(.callout.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 4) }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(analyse.t.doublonDe[a.localIdentifier] == nil ? "Similar photos: \(Format.nombre(s.count))" : "Duplicates: \(Format.nombre(s.count))").font(.callout.weight(.medium))
+                    if tousJetes { Label("The others are marked to delete", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
+                    else { Text("See them all and choose").font(.caption).foregroundStyle(.secondary) }
+                }
+                Image(systemName: "square.grid.2x2").foregroundStyle(.secondary)
+                Text(Action.semblables.touche.uppercased()).font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
-            ForEach(s.prefix(12), id: \.localIdentifier) { x in miniature(x, s.prefix(12).map(\.localIdentifier)) }
-            if s.count > 1 {
-                let tous = Set(s.filter { biblio.choix($0) != .jeter }.map(\.localIdentifier))
-                if !tous.isEmpty { Button(lies == tous ? "Deselect All" : "Select All") { lies = lies == tous ? [] : tous; focus = true }.buttonStyle(.link).font(.caption).help("Select or deselect all the similar photos (S)") }
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open the grid with this photo and all the similar ones")
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+
+    /// Une photo de la grille est ouverte : les autres restent à portée de clic, avec leur choix.
+    private func bandeLot(_ l: Lot) -> some View {
+        HStack(spacing: 10) {
+            Button { retourGrille() } label: { Label("All Photos", systemImage: "square.grid.2x2") }.help("Back to the grid (Esc)")
+            ViewThatFits(in: .horizontal) {
+                vignettes(l)
+                ScrollViewReader { r in
+                    ScrollView(.horizontal, showsIndicators: false) { vignettes(l) }
+                        .onAppear { r.scrollTo(l.vue, anchor: .center) }
+                        .onChange(of: l.vue) { withAnimation(calme ? nil : .default) { r.scrollTo(l.vue, anchor: .center) } }
+                }
+                .frame(height: 54)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    /// Clic : la choisir (⇧ clic : toute une suite), elle suivra alors le choix de la photo affichée. Double-clic : comparer. Croix : la jeter tout de suite.
-    private func miniature(_ x: PHAsset, _ ordre: [String]) -> some View {
-        let id = x.localIdentifier, choisie = lies.contains(id), jetee = biblio.choix(x) == .jeter
-        return Button { lier(id, ordre) } label: {
-            VueImage(asset: x, remplir: true, reseau: false).frame(width: 54, height: 54)
-                .opacity(jetee ? 0.4 : 1)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay { if choisie { RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 3) } }
-                .overlay(alignment: .bottomTrailing) {
-                    if choisie { Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor).padding(2) }
-                    else { Pastille(choix: biblio.choix(x)) }
+    private func vignettes(_ l: Lot) -> some View {
+        HStack(spacing: 5) {
+            ForEach(elements(l)) { x in
+                let ici = x.localIdentifier == l.vue
+                Button { ouvrir(x) } label: {
+                    vignette(x, l.etat(x.localIdentifier), cote: 48)
+                        .overlay { if ici { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3) } }
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { lies.remove(id); compare = x })
-        .help("Click to select, ⇧-click for several: they follow your next choice. Double-click to compare (C).")
-        .accessibilityLabel(Format.description(x)).accessibilityAddTraits(choisie ? .isSelected : [])
-        .accessibilityAction(named: "Compare") { compare = x }
-        .overlay(alignment: .topTrailing) {
-            Button { basculerJetee(x) } label: {
-                Image(systemName: jetee ? "arrow.uturn.backward.circle.fill" : "xmark.circle.fill").font(.system(size: 16)).symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, jetee ? Color.gray : .red).contentShape(Circle())
+                .buttonStyle(.plain).id(x.localIdentifier)
+                .accessibilityLabel(Format.description(x)).accessibilityAddTraits(ici ? .isSelected : [])
             }
-            .buttonStyle(.plain).offset(x: 5, y: -5)
-            .help(jetee ? "Don't delete this one" : "Delete this one")
-            .accessibilityLabel(jetee ? "Don't delete this one" : "Delete this one")
         }
+        .padding(.vertical, 3)
     }
 
-    private func lier(_ id: String, _ ordre: [String]) {
-        focus = true
-        if NSEvent.modifierFlags.contains(.shift), let ancre, let i = ordre.firstIndex(of: ancre), let j = ordre.firstIndex(of: id) {
-            lies.formUnion(ordre[min(i, j)...max(i, j)])
-            return
-        }
-        ancre = id
-        if lies.remove(id) == nil { lies.insert(id) }
+    private func vignette(_ x: PHAsset, _ c: Choix?, cote: CGFloat) -> some View {
+        VueImage(asset: x, remplir: true, reseau: false).frame(width: cote, height: cote)
+            .opacity(c == .jeter ? 0.45 : 1)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .bottomTrailing) { Pastille(choix: c) }
     }
 
-    /// La croix : jette une semblable sans quitter la photo affichée. Un second clic revient dessus.
-    private func basculerJetee(_ x: PHAsset) {
+    // MARK: - Les semblables, ensemble
+
+    private func elements(_ l: Lot) -> [PHAsset] { l.ids.compactMap { biblio.asset($0) } }
+
+    private func grille(_ l: Lot) -> some View {
+        GrilleLot(lot: l, elements: elements(l), survol: $survol) { ouvrir($0) } marquer: { a, c in
+            focus = true
+            if c == .compresser { compression = a } else { choisir(c, sur: a) }
+        } tout: { c in lot?.tout(c); focus = true } quitter: { quitterLot() } valider: { validerLot() }
+    }
+
+    private func ouvrirLot() {
         focus = true
-        let id = x.localIdentifier
-        lies.remove(id)
-        if biblio.choix(x) == .jeter { biblio.decider(id, nil); return }
-        biblio.decider(id, Decision(choix: .jeter, raison: .semblable))
-        seance.jetes += 1; seance.place += biblio.taille(x)
+        guard let a = principale, lot == nil else { return }
+        let s = semblables(a), id = a.localIdentifier
+        guard !s.isEmpty else { return montrer(String(localized: "No similar photo")) }
+        let double = analyse.t.doublonDe[id]
+        let g = double.map { analyse.t.doublons[$0] } ?? analyse.t.groupeDe[id].map { analyse.t.groupes[$0] }
+        fermer()
+        survol = nil
+        Images.prechauffer([a] + s, pixels: 1024)
+        lot = Lot(principale: id, ids: s.map(\.localIdentifier), doublons: double != nil, meilleure: g?.meilleure, deja: biblio.decisions)
+        nav.annulerBrouillon = { annuler() }
+    }
+
+    private func ouvrir(_ a: PHAsset) {
+        focus = true
+        lot?.vue = a.localIdentifier
+        survol = nil
+        joueLive = false; debutZoom = nil; decale = .zero
+        if compare != nil { compare = autre(a) }
+    }
+
+    private func retourGrille() { fermer(); joueLive = false; decale = .zero; lot?.vue = nil }
+
+    /// Sans rien enregistrer : les choix suivants ne concernent plus que la photo du tri.
+    private func quitterLot() {
+        guard lot != nil else { return }
+        fermer()
+        joueLive = false; decale = .zero
+        survol = nil
+        lot = nil
+        nav.annulerBrouillon = nil
+    }
+
+    private func validerLot() {
+        guard let l = lot, let a = principale else { return }
+        let m = l.decisions(presents: Set(elements(l).map(\.localIdentifier)), raison: suggestion)
+        quitterLot()
+        principales.insert(a.localIdentifier)
+        biblio.decider(m.mapValues { Optional($0) })       // en une fois : une seule annulation les ramène toutes
+        for (id, d) in m { if let x = biblio.asset(id) { compter(x, d) } }
+        // déjà gardées, revues ensemble : elles ne repassent pas une à une
+        if voulu != nil { let ids = Set(l.ids); file = file.enumerated().filter { $0.offset <= position || !ids.contains($0.element) }.map(\.element) }
+        avancer()
+        if atteint { pause = true }
+    }
+
+    /// Avec laquelle comparer : la photo principale, ou la suivante du groupe si c'est elle qui est affichée.
+    private func autre(_ a: PHAsset) -> PHAsset? {
+        guard let lot, a.localIdentifier != lot.principale else { return semblables(a).first }
+        return biblio.asset(lot.principale)
+    }
+
+    /// Dans le groupe, l'annulation ne défait que ses propres choix.
+    private func annuler() {
+        guard lot != nil else { return biblio.annuler() }
+        fermer()
+        withAnimation(calme ? nil : .easeOut(duration: 0.15)) { lot?.annuler() }
     }
 
     @ToolbarContentBuilder private var outils: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            if suggestion == nil { Button { sortir() } label: { Label("Home", systemImage: "chevron.left") }.help("Back to Home (Esc)") }
+            if lot != nil { Button { reculer() } label: { Label("Back", systemImage: "chevron.left") }.help(surGrille ? "Back to the main photo (Esc)" : "Back to the grid (Esc)") }
+            else if suggestion == nil { Button { sortir() } label: { Label("Home", systemImage: "chevron.left") }.help("Back to Home (Esc)") }
             else { Button { sortir() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to Suggestions (Esc)") }
         }
         ToolbarItem(placement: .primaryAction) {
@@ -326,14 +406,14 @@ struct Tri: View {
             .accessibilityLabel("Waiting to be deleted: \(Format.taille(b.octetsSupprimes)), \(Format.n(b.aSupprimer, .element)). Click to review.")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button { biblio.annuler() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.disabled(!biblio.peutAnnuler).help("Undo the last choice (↑ or ⌘Z)")
+            Button { annuler() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.disabled(!(lot?.peutAnnuler ?? biblio.peutAnnuler)).help("Undo the last choice (↑ or ⌘Z)")
             if suggestion == nil { FiltreBouton(annees: Set(biblio.mois.map(\.annee)).sorted(by: >), objectif: $objectif) }
             let fav = courant.map { biblio.estFavori($0) } ?? false
             Button { faire(.favori) } label: { Label(fav ? "Remove from Favorites" : "Favorite", systemImage: fav ? "heart.fill" : "heart") }
-                .help("Favorite in Photos (F)").disabled(courant == nil)
-            Button { faire(.album) } label: { Label("Add to Album", systemImage: "rectangle.stack.badge.plus") }.help("Add to an album (A)").disabled(courant == nil)
-            Button { faire(.zoom) } label: { Label("Zoom", systemImage: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass") }.help("Zoom (Z or Space)").disabled(courant?.mediaType != .image)
-            Button { nav.infos.toggle() } label: { Label("Info", systemImage: "info.circle") }.help("Show or hide details (I)")
+                .help("Favorite in Photos (F)").disabled(courant == nil || surGrille)
+            Button { faire(.album) } label: { Label("Add to Album", systemImage: "rectangle.stack.badge.plus") }.help("Add to an album (A)").disabled(courant == nil || surGrille)
+            Button { faire(.zoom) } label: { Label("Zoom", systemImage: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass") }.help("Zoom (Z or Space)").disabled(courant?.mediaType != .image || surGrille)
+            Button { nav.infos.toggle() } label: { Label("Info", systemImage: "info.circle") }.help("Show or hide details (I)").disabled(surGrille)
         }
     }
 
@@ -401,10 +481,16 @@ struct Tri: View {
         case .leftArrow: choisir(.jeter)
         case .rightArrow: choisir(.garder)
         case .downArrow: faire(.compresser)
-        case .upArrow: biblio.annuler()
-        case .space: faire(courant?.mediaType == .video ? .lecture : .zoom)
-        case .escape: if zoom || compare != nil { fermer() } else { sortir() }
+        case .upArrow: annuler()
+        case .space: if surGrille { if let a = cible ?? principale { ouvrir(a) } } else { faire(courant?.mediaType == .video ? .lecture : .zoom) }
+        case .return: if surGrille { validerLot() } else { return .ignored }
+        case .escape: reculer()
         default:
+            if surGrille, let lot, let n = Int(k.characters), n >= 1 {
+                let l = elements(lot)
+                if n <= l.count { let id = l[n - 1].localIdentifier; self.lot?.marquer(id, lot.etat(id) == .jeter ? .garder : .jeter) }
+                return .handled
+            }
             let t = k.characters.lowercased()
             guard !t.isEmpty, let a = Action.reglables.first(where: { $0.touche == t }) else { return .ignored }
             faire(a)
@@ -412,8 +498,20 @@ struct Tri: View {
         return .handled
     }
 
+    /// Un pas en arrière : le zoom, puis la grille, puis la photo du tri, puis l'accueil.
+    private func reculer() {
+        if zoom || compare != nil { fermer() } else if surGrille { quitterLot() } else if lot != nil { retourGrille() } else { sortir() }
+    }
+
     private func faire(_ a: Action) {
-        guard let c = courant, !pause else { return }
+        guard !pause else { return }
+        if a == .semblables { if lot == nil { ouvrirLot() } else if surGrille { quitterLot() } else { retourGrille() }; return }
+        guard let c = cible else { return }
+        if surGrille && [.zoom, .comparer, .infos, .live, .lecture, .son].contains(a) {     // depuis la grille : d'abord l'ouvrir en grand
+            ouvrir(c)
+            if a == .infos { nav.infos = true; return }
+            if a != .comparer { return }
+        }
         switch a {
         case .jeter: choisir(.jeter)
         case .garder: choisir(.garder)
@@ -422,10 +520,8 @@ struct Tri: View {
         case .favori: favori(c)
         case .album: album = c
         case .zoom: if zoom { fermer() } else { agrandir(nil) }
-        case .comparer: if compare != nil { fermer() } else { zoom = false; compare = semblables(c).first; if compare == nil { montrer(String(localized: "No similar photo")) } }
-        case .semblables:
-            let s = Set(semblables(c).filter { biblio.choix($0) != .jeter }.map(\.localIdentifier))
-            if s.isEmpty { montrer(String(localized: "No similar photo")) } else { lies = lies == s ? [] : s }
+        case .comparer: if compare != nil { fermer() } else { zoom = false; compare = autre(c); if compare == nil { montrer(String(localized: "No similar photo")) } }
+        case .semblables: break
         case .infos: nav.infos.toggle()
         case .live: joueLive.toggle()
         case .lecture: lecture.basculer()
@@ -447,31 +543,34 @@ struct Tri: View {
 
     // MARK: - Choix
 
-    private func choisir(_ c: Choix, reglage: Reglage? = nil) {
-        guard let a = courant, !pause else { return }
+    private func choisir(_ c: Choix, reglage: Reglage? = nil, sur: PHAsset? = nil) {
+        guard let a = sur ?? cible, !pause else { return }
         let id = a.localIdentifier
-        // elle a des semblables que l'on garde : elle n'était pas mauvaise, le modèle ne doit pas l'apprendre
-        // un niveau de compression ne vaut que pour la photo affichée ; RAW ou JPEG seul vaut aussi pour les semblables choisies qui ont les deux
-        let suivent = semblables(a).filter { lies.contains($0.localIdentifier) && (c != .compresser || reglage?.garde != nil && separable($0) == nil) }
-        let raison: Raison? = c == .jeter && semblables(a).contains { biblio.choix($0) != .jeter && !lies.contains($0.localIdentifier) } ? .semblable : c == .jeter ? suggestion : nil
+        if surGrille { lot?.marquer(id, c, reglage: reglage); return }
         if !calme { partants.append(Partant(asset: a, sens: c)) }
         decale = .zero
         zoom = false; compare = nil; joueLive = false
-        var m: [String: Decision?] = [id: Decision(choix: c, reglage: reglage, raison: raison)]
-        for x in suivent { m[x.localIdentifier] = Decision(choix: c, reglage: reglage, raison: c == .jeter ? raison ?? .semblable : nil) }
-        if !suivent.isEmpty { principales.insert(id) }
-        lies = []; ancre = nil
-        biblio.decider(m)               // en une fois : une seule annulation les ramène toutes
-        let o = biblio.taille(a) + suivent.reduce(0) { $0 + biblio.taille($1) }
-        switch c {
-        case .jeter: seance.jetes += 1 + suivent.count; seance.place += o
-        case .garder: seance.gardes += 1 + suivent.count
-        case .compresser:
-            seance.compresses += 1 + suivent.count
-            for x in [a] + suivent { seance.place += max(0, biblio.taille(x) - Compresseur.estimer(x, reglage ?? Reglage(qualite: 60, cote: 0), biblio.fiche(x))) }
+        if lot != nil {
+            lot?.marquer(id, c, reglage: reglage)
+            lot?.avancer()
+            return
         }
+        // elle a des semblables que l'on garde : elle n'était pas mauvaise, le modèle ne doit pas l'apprendre
+        let raison: Raison? = c != .jeter ? nil : semblables(a).contains { biblio.choix($0) != .jeter } ? .semblable : suggestion
+        let d = Decision(choix: c, reglage: reglage, raison: raison)
+        biblio.decider(id, d)
+        compter(a, d)
         avancer()
         if atteint { pause = true }
+    }
+
+    private func compter(_ a: PHAsset, _ d: Decision) {
+        let o = biblio.taille(a)
+        switch d.choix {
+        case .jeter: seance.jetes += 1; seance.place += o
+        case .garder: seance.gardes += 1
+        case .compresser: seance.compresses += 1; seance.place += max(0, o - Compresseur.estimer(a, d.reglage ?? Reglage(qualite: 60, cote: 0), biblio.fiche(a)))
+        }
     }
 
     private var atteint: Bool {
@@ -494,6 +593,7 @@ struct Tri: View {
     }
 
     private func preparer() {
+        quitterLot()
         file = charger()
         position = 0
         prete = true
@@ -510,8 +610,7 @@ struct Tri: View {
     }
 
     private func revenir(_ ids: [String]) {
-        // une semblable jetée d'ici avec sa croix : on reste sur la photo affichée
-        if let c = courant, biblio.choix(c) == voulu, !ids.contains(c.localIdentifier), Set(ids).isSubset(of: semblables(c).map(\.localIdentifier)) { return }
+        quitterLot()
         if let p = ids.first(where: { principales.contains($0) }).flatMap({ file.firstIndex(of: $0) }), biblio.choix(file[p]) == voulu {
             principales.remove(file[p])
             withAnimation(calme ? nil : .easeOut(duration: 0.15)) { position = p }
@@ -535,7 +634,8 @@ extension UnitPoint { var point: CGPoint { CGPoint(x: x, y: y) } }
 
 private struct BoutonChoix: View {
     let titre: LocalizedStringKey, icone: String, couleur: Color, touche: String, action: () -> Void
-    init(_ t: LocalizedStringKey, _ i: String, _ c: Color, _ k: String, _ a: @escaping () -> Void) { titre = t; icone = i; couleur = c; touche = k; action = a }
+    var actif = false       // c'est déjà le choix de cette photo
+    init(_ t: LocalizedStringKey, _ i: String, _ c: Color, _ k: String, actif: Bool = false, _ a: @escaping () -> Void) { titre = t; icone = i; couleur = c; touche = k; self.actif = actif; action = a }
 
     var body: some View {
         Button(action: action) {
@@ -548,6 +648,8 @@ private struct BoutonChoix: View {
             .padding(.horizontal, 6).padding(.vertical, 3)
         }
         .buttonStyle(.bordered).controlSize(.large)
+        .overlay { if actif { RoundedRectangle(cornerRadius: 8).strokeBorder(couleur, lineWidth: 2).allowsHitTesting(false) } }
+        .accessibilityAddTraits(actif ? .isSelected : [])
     }
 }
 
@@ -604,6 +706,9 @@ struct Pastille: View {
 /// Deux photos côte à côte ; le zoom de l'une suit l'autre.
 struct Comparer: View {
     let a: PHAsset, b: PHAsset
+    var titre: LocalizedStringKey = "The similar one"
+    var bas: CGFloat = 110                  // la place des commandes, sous les photos
+    var etat: ((String) -> Choix?)?         // le choix en cours dans le groupe, pas encore enregistré
     let fermer: () -> Void
     @Environment(Bibliotheque.self) private var biblio
     @State private var partage = ZoomPartage()
@@ -611,9 +716,9 @@ struct Comparer: View {
     var body: some View {
         HStack(spacing: 12) {
             cote(a, "This one")
-            cote(b, "The similar one")
+            cote(b, titre)
         }
-        .padding(EdgeInsets(top: 16, leading: 16, bottom: 110, trailing: 16))
+        .padding(EdgeInsets(top: 16, leading: 16, bottom: bas, trailing: 16))
     }
 
     private func cote(_ x: PHAsset, _ t: LocalizedStringKey) -> some View {
@@ -622,7 +727,7 @@ struct Comparer: View {
             HStack(spacing: 6) {
                 Text(t).fontWeight(.medium)
                 Text("\(Format.date(x.creationDate)) \(Format.heure(x.creationDate)) · \(x.pixelWidth) × \(x.pixelHeight) · \(Format.taille(biblio.taille(x)))").foregroundStyle(.secondary)
-                Pastille(choix: biblio.choix(x))
+                Pastille(choix: etat?(x.localIdentifier) ?? biblio.choix(x))
             }
             .font(.caption).lineLimit(1)
         }

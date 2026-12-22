@@ -19,14 +19,16 @@ Flèche bas       compresser       ou glissez-la vers le bas ; puis flèches gau
 Flèche haut, Cmd-Z   annuler      aussi loin que vous voulez
 R ou J           photo RAW + JPEG : ne garder que le RAW, ou que le JPEG ; la flèche droite garde les deux
 Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vidéo, Espace : lecture ou pause
-F favori    A ajouter à un album    C comparer avec une semblable    S choisir les semblables
+F favori    A ajouter à un album    C comparer avec une semblable    S voir les semblables ensemble
 I infos     L lire une Live Photo   M son
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
 En haut, la corbeille indique la place et le nombre d'éléments en attente de suppression ; un clic ouvre la revue.
-Photos semblables, sous la photo : un clic en choisit une, Maj-clic toute une suite, S toutes. Elles suivent alors votre choix
-(garder ou supprimer), et une seule annulation les ramène. La croix en supprime une tout de suite, sans quitter la photo.
+Photos semblables, sous la photo : un clic (ou S) ouvre la grille avec toutes les photos, la principale comprise. Sous chacune,
+cliquez Garder ou Supprimer (ou les touches 1 à 9). Un clic sur une photo l'ouvre en grand, avec les flèches et toutes les commandes
+du tri ; Échap revient à la grille. « Suivant » (Entrée) enregistre le tout, et une seule annulation le défait.
+« Photo principale seule » (Échap) quitte la grille sans rien enregistrer : le choix suivant ne vaut que pour la photo affichée.
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
 
 
