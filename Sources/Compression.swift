@@ -316,10 +316,24 @@ enum Compresseur {
                          ("IPTC", kCGImagePropertyIPTCDictionary), ("Apple", kCGImagePropertyMakerAppleDictionary)] {
             for (k, x) in p[d as String] as? [String: Any] ?? [:] { let t = texte(x); if !t.isEmpty { r["\(nom).\(k)"] = t } }
         }
-        if let md = CGImageSourceCopyMetadataAtIndex(s, i, nil) {
+        for md in [CGImageSourceCopyMetadataAtIndex(s, i, nil)].compactMap({ $0 }) + paquetsXMP(f) {
             CGImageMetadataEnumerateTagsUsingBlock(md, nil, nil) { chemin, _ in r["XMP.\(chemin)"] = ""; return true }
         }
         return r
+    }
+
+    /// Les blocs XMP d'un JPEG, quand il y en a plusieurs : ImageIO ne lit que le dernier, et les réglages Lightroom sont souvent dans le premier.
+    static func paquetsXMP(_ f: URL) -> [CGImageMetadata] {
+        guard let d = try? Data(contentsOf: f, options: .mappedIfSafe), d.count > 4, d[0] == 0xFF, d[1] == 0xD8 else { return [] }
+        let entete = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        var r: [CGImageMetadata] = [], p = 2
+        while p + 4 <= d.count, d[p] == 0xFF, d[p + 1] != 0xDA {           // jusqu'au début de l'image
+            let fin = p + 2 + (Int(d[p + 2]) << 8 | Int(d[p + 3]))
+            guard fin > p + 3, fin <= d.count else { break }
+            if d[p + 1] == 0xE1, d[(p + 4)..<fin].starts(with: entete), let m = CGImageMetadataCreateFromXMPData(d.subdata(in: (p + 4 + entete.count)..<fin) as CFData) { r.append(m) }
+            p = fin
+        }
+        return r.count > 1 ? r : []
     }
 
     static func dimensions(_ f: URL) -> (Int, Int)? {
@@ -445,12 +459,14 @@ enum Compresseur {
         guard !informationsPerdues(f, src).isEmpty, let o = CGImageSourceCreateWithURL(src as CFURL, nil), let s = CGImageSourceCreateWithURL(f as CFURL, nil),
               let avant = CGImageSourceCopyMetadataAtIndex(o, CGImageSourceGetPrimaryImageIndex(o), nil), let type = CGImageSourceGetType(s) else { return }
         let md = CGImageSourceCopyMetadataAtIndex(s, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) } ?? CGImageMetadataCreateMutable()
-        CGImageMetadataEnumerateTagsUsingBlock(avant, nil, nil) { chemin, tag in
-            if CGImageMetadataCopyTagWithPath(md, nil, chemin) == nil, let e = CGImageMetadataTagCopyNamespace(tag), let p = CGImageMetadataTagCopyPrefix(tag) {
-                CGImageMetadataRegisterNamespaceForPrefix(md, e, p, nil)
-                CGImageMetadataSetTagWithPath(md, nil, chemin, tag)
+        for bloc in [avant] + paquetsXMP(src) {
+            CGImageMetadataEnumerateTagsUsingBlock(bloc, nil, nil) { chemin, tag in
+                if CGImageMetadataCopyTagWithPath(md, nil, chemin) == nil, let e = CGImageMetadataTagCopyNamespace(tag), let p = CGImageMetadataTagCopyPrefix(tag) {
+                    CGImageMetadataRegisterNamespaceForPrefix(md, e, p, nil)
+                    CGImageMetadataSetTagWithPath(md, nil, chemin, tag)
+                }
+                return true
             }
-            return true
         }
         let tmp = f.deletingLastPathComponent().appendingPathComponent("infos-" + f.lastPathComponent)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -469,9 +485,9 @@ enum Compresseur {
     /// Propres au format du fichier, ou déjà dites ailleurs (la date IPTC est aussi dans Exif) : normal qu'elles changent en passant de JPEG à HEIC.
     private static let techniques: Set<String> = ["XMP.iio:hasIIM", "IPTC.DateCreated", "IPTC.TimeCreated", "XMP.dc:format", "XMP.tiff:_YCbCrPositioning", "TIFF.TileWidth", "TIFF.TileLength"]
 
-    /// Sans celles-ci, le résultat est refusé : quand, où, avec quoi, par qui, ce que la personne a écrit, et les visages notés dans le fichier.
+    /// Sans celles-ci, le résultat est refusé : quand, où, avec quoi, par qui, ce que la personne a écrit, ses réglages Lightroom, et les visages notés dans le fichier.
     private static func essentielle(_ k: String) -> Bool {
-        ["Exif.", "GPS.", "TIFF.", "IPTC.", "Apple.", "XMP.dc:", "XMP.mwg-rs:", "XMP.xmp:Rating", "XMP.photoshop:", "XMP.Iptc4xmp"].contains { k.hasPrefix($0) } && !k.hasPrefix("XMP.photoshop:LabelColor")
+        ["Exif.", "GPS.", "TIFF.", "IPTC.", "Apple.", "XMP.dc:", "XMP.crs:", "XMP.mwg-rs:", "XMP.xmp:Rating", "XMP.photoshop:", "XMP.Iptc4xmp"].contains { k.hasPrefix($0) } && !k.hasPrefix("XMP.photoshop:LabelColor")
     }
 
     /// Une date, un lieu ou un appareil qui aurait changé.

@@ -267,6 +267,23 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationFinalize(dg)
     verifier((try? Compresseur.encoderPhoto(gif, q: 70, cote: 0, octets: 1_000_000, sortie: sortie)) == nil, "une image animée est refusée, pas figée")
 
+    // deux blocs XMP dans un JPEG, comme ceux que Lightroom puis Apple y laissent : ImageIO ne lit que le second
+    let deux = D.appendingPathComponent("deux.jpg"), dd2 = CGImageDestinationCreateWithURL(deux as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dd2, im, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary); CGImageDestinationFinalize(dd2)
+    func bloc(_ x: String) -> Data {
+        let t = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + Data("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \(x)/></rdf:RDF></x:xmpmeta>".utf8)
+        return Data([0xFF, 0xE1, UInt8((t.count + 2) >> 8), UInt8((t.count + 2) & 255)]) + t
+    }
+    var assemble = try Data(contentsOf: deux)
+    assemble.insert(contentsOf: bloc("xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"+1.95\"") + bloc("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:CreatorTool=\"Essai\""), at: 2)
+    try assemble.write(to: deux)
+    _ = try Compresseur.encoderPhoto(deux, q: 60, cote: 0, octets: Atelier.octets(deux), sortie: sortie)
+    let gardees = Compresseur.metadonnees(sortie)
+    verifier(gardees["XMP.crs:Exposure2012"] != nil && gardees["XMP.xmp:CreatorTool"] != nil, "réglages Lightroom gardés, même dans un bloc qu'ImageIO ne lit pas")
+    verifier((try? Compresseur.verifier(photo: sortie, original: deux, cote: 0)) != nil, "… et le contrôle l'accepte")
+    _ = try Compresseur.heic(deux, qualite: 0.5, cote: 0, sortie: sortie)
+    verifier((try? Compresseur.verifier(photo: sortie, original: deux, cote: 0)) == nil, "… mais refuse s'ils manquent")
+
     titre("Compresser une vidéo")
     let v = D.appendingPathComponent("v.mov"), v2 = D.appendingPathComponent("v2.mov")
     let e = try AVAssetWriter(outputURL: v, fileType: .mov)
