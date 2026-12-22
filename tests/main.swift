@@ -257,6 +257,16 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     print("       (mesuré : \(Int(bon)) et \(Int(autre)))")
     verifier(bon > 99.9 && autre < bon - 3 && Compresseur.note(bon).niveau == 0, "la qualité mesurée distingue l'original d'une autre image")
 
+    let nue = Compresseur.exifManquant(nu, date: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z"), capture: true)
+    _ = try Compresseur.encoderPhoto(nu, q: 60, cote: 0, octets: Atelier.octets(nu), sortie: sortie, exif: nue)
+    let relu = Compresseur.metadonnees(sortie), local = DateFormatter()
+    local.locale = Locale(identifier: "en_US_POSIX"); local.dateFormat = "yyyy:MM:dd HH:mm:ssxxx"
+    verifier((relu["Exif.DateTimeOriginal"] ?? "") + (relu["Exif.OffsetTimeOriginal"] ?? "") == local.string(from: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z")!) && relu["Exif.UserComment"] == "Screenshot", "sans date dans le fichier : celle de Photos y est écrite, avec le fuseau de ce jour-là")
+    verifier(Compresseur.exifManquant(sortie, date: Date(), capture: true).isEmpty, "une date déjà là n'est jamais remplacée")
+    let gif = D.appendingPathComponent("anime.gif"), dg = CGImageDestinationCreateWithURL(gif as CFURL, "com.compuserve.gif" as CFString, 2, nil)!
+    CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationFinalize(dg)
+    verifier((try? Compresseur.encoderPhoto(gif, q: 70, cote: 0, octets: 1_000_000, sortie: sortie)) == nil, "une image animée est refusée, pas figée")
+
     titre("Compresser une vidéo")
     let v = D.appendingPathComponent("v.mov"), v2 = D.appendingPathComponent("v2.mov")
     let e = try AVAssetWriter(outputURL: v, fileType: .mov)

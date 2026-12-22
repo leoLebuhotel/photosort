@@ -130,7 +130,6 @@ enum Compresseur {
         if (r.sansLive == true || r.garde != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
         if !r.estIntact && (style || r.sansStyle == true) && !gardeRetouche(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.estIntact, let appareil { l.append(String(localized: "Technical notes only the camera maker can read (\(appareil))")) }
-        if a.mediaType == .video && !r.estIntact { l.append(String(localized: "Spatial audio, which becomes stereo")) }
         if !PhotosRecent.ecritTextes { l.append(String(localized: "Captions and keywords typed in Photos")) }
         return l
     }
@@ -197,6 +196,8 @@ enum Compresseur {
         func premier(_ t: [PHAssetResourceType]) -> PHAssetResource? { t.lazy.compactMap { t in res.first { $0.type == t } }.first }
         let video = a.mediaType == .video
         guard let p = premier(video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]) else { throw ErreurCompression.message(String(localized: "The original file wasn't found.")) }
+        // retouche que Photos n'a pas enregistrée comme fichier (vitesse d'un ralenti, par exemple) : elle serait perdue
+        if a.hasAdjustments && p.type != (video ? .fullSizeVideo : .fullSizePhoto) { throw ErreurCompression.message(String(localized: "Its edits couldn't be kept, so it was left untouched.")) }
         let nomOrigine = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? p.originalFilename
         let anime = video ? nil : premier([.fullSizePairedVideo, .pairedVideo])
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString)", isDirectory: true)
@@ -371,11 +372,14 @@ enum Compresseur {
     }
 
     @discardableResult
-    static func heic(_ src: URL, qualite: Double, cote: Int, sortie: URL) throws -> Int64 {
+    static func heic(_ src: URL, qualite: Double, cote: Int, sortie: URL, exif: [CFString: Any] = [:]) throws -> Int64 {
         guard let s = CGImageSourceCreateWithURL(src as CFURL, nil) else { throw ErreurCompression.message(String(localized: "This photo can't be read.")) }
+        // GIF animé, photo spatiale : une seule de ses images survivrait
+        guard CGImageSourceGetCount(s) <= 1 else { throw ErreurCompression.message(String(localized: "It holds several pictures (animated or spatial), so it was left untouched.")) }
         guard let d = CGImageDestinationCreateWithURL(sortie as CFURL, UTType.heic.identifier as CFString, 1, nil) else { throw ErreurCompression.message(String(localized: "The file can't be written.")) }
         var o: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: qualite, kCGImageDestinationPreserveGainMap: true]
         if cote > 0 { o[kCGImageDestinationImageMaxPixelSize] = cote }
+        if !exif.isEmpty { o[kCGImagePropertyExifDictionary] = exif }
         let i = CGImageSourceGetPrimaryImageIndex(s)
         CGImageDestinationAddImageFromSource(d, s, i, o as CFDictionary)
         // la profondeur et les masques d'un portrait ne suivent pas tout seuls : sans eux, le flou n'est plus réglable
@@ -407,12 +411,33 @@ enum Compresseur {
     }
 
     /// Encode la photo ; renvoie sa taille.
-    static func encoderPhoto(_ src: URL, q: Int, cote: Int, octets: Int64, sortie: URL) throws -> Int64 {
+    static func encoderPhoto(_ src: URL, q: Int, cote: Int, octets: Int64, sortie: URL, exif: [CFString: Any] = [:]) throws -> Int64 {
         let h = try plafond(src, cote: cote, octets: octets), bas = qualiteHeic(0)
         let qualite = h >= qualiteHeic(100) ? qualiteHeic(q) : bas + (max(h, bas) - bas) * Double(q) / 100
-        try heic(src, qualite: qualite, cote: cote, sortie: sortie)
+        try heic(src, qualite: qualite, cote: cote, sortie: sortie, exif: exif)
         try completer(sortie, avec: src)
         return Atelier.octets(sortie)
+    }
+
+    /// Ce que Photos sait et que le fichier ne dit pas : sans date ni fuseau, une photo d'été compressée en hiver s'afficherait une heure
+    /// plus tôt ; sans son étiquette, une capture d'écran ne serait plus rangée avec les captures.
+    static func exifManquant(_ f: URL, date: Date?, capture: Bool) -> [CFString: Any] {
+        let m = metadonnees(f)
+        var r: [CFString: Any] = [:]
+        if m["Exif.DateTimeOriginal"] == nil, let date {
+            r[kCGImagePropertyExifDateTimeOriginal] = ecrire(date, "yyyy:MM:dd HH:mm:ss")
+            r[kCGImagePropertyExifOffsetTimeOriginal] = ecrire(date, "xxx")
+        }
+        if capture && m["Exif.UserComment"] == nil { r[kCGImagePropertyExifUserComment] = "Screenshot" }
+        return r
+    }
+
+    /// À l'heure qu'il était ici ce jour-là, comme Photos l'affiche.
+    private static func ecrire(_ d: Date, _ format: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = format
+        return f.string(from: d)
     }
 
     /// En encodant, ImageIO laisse de côté une partie des informations (réglages Lightroom, étiquettes, droits…) : on les remet, sans réencoder.
@@ -477,8 +502,10 @@ enum Compresseur {
                           debit: duree > 0 ? Double(octets) * 8 / duree / 1000 : 0, son: son)
     }
 
+    private static let apac: FourCharCode = 0x61706163       // « apac », le son spatial d'Apple
+
     /// Encode en HEVC. `extrait` : quelques secondes seulement, sans le son (aperçu).
-    static func encoderVideo(_ src: URL, q: Int, cote: Int, sortie: URL, extrait: CMTimeRange? = nil,
+    static func encoderVideo(_ src: URL, q: Int, cote: Int, sortie: URL, extrait: CMTimeRange? = nil, date: Date? = nil,
                              avance: @escaping @Sendable (Double) -> Void, arret: @escaping @Sendable () -> Bool = { false }) async throws {
         try? FileManager.default.removeItem(at: sortie)
         let asset = AVURLAsset(url: src)
@@ -498,7 +525,9 @@ enum Compresseur {
 
         let lecteur = try AVAssetReader(asset: asset)
         if let extrait { lecteur.timeRange = extrait }
-        let format = dix ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let pleine = ext[kCMFormatDescriptionExtension_FullRangeVideo] as? Bool ?? false       // vidéos de certaines apps : les mêmes noirs et blancs
+        let format = dix ? (pleine ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+                         : (pleine ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
         let sortieV = AVAssetReaderTrackOutput(track: piste, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: format])
         sortieV.alwaysCopiesSampleData = false
         lecteur.add(sortieV)
@@ -534,6 +563,7 @@ enum Compresseur {
 
         // son : recopié tel quel si c'est de l'AAC, sinon converti en AAC stéréo
         var sortieA: AVAssetReaderTrackOutput?, entreeA: AVAssetWriterInput?
+        var entrees = [piste.trackID: entreeV]          // chaque piste de l'original et sa copie
         if extrait == nil {
             let pistes = try await asset.loadTracks(withMediaType: .audio)
             var aac: AVAssetTrack?
@@ -551,28 +581,59 @@ enum Compresseur {
                     entreeA = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVEncoderBitRateKey: 160_000])
                 }
                 entreeA!.expectsMediaDataInRealTime = false
-                if lecteur.canAdd(sortieA!) && ecrivain.canAdd(entreeA!) { lecteur.add(sortieA!); ecrivain.add(entreeA!) } else { sortieA = nil; entreeA = nil }
+                if lecteur.canAdd(sortieA!) && ecrivain.canAdd(entreeA!) { lecteur.add(sortieA!); ecrivain.add(entreeA!); entrees[p.trackID] = entreeA! } else { sortieA = nil; entreeA = nil }
             }
         }
 
         // les autres informations au fil de la vidéo (mouvement, visages, orientation…), recopiées telles quelles
         var suivis: [(AVAssetReaderTrackOutput, AVAssetWriterInput)] = []
         if extrait == nil {
-            for p in try await asset.loadTracks(withMediaType: .metadata) {
+            // son spatial (iPhone 16 et plus récents) : une piste de plus, à côté de la stéréo
+            for p in try await asset.loadTracks(withMediaType: .audio) {
+                guard let f = try await p.load(.formatDescriptions).first, CMFormatDescriptionGetMediaSubType(f) == apac else { continue }
+                let o = AVAssetReaderTrackOutput(track: p, outputSettings: nil)
+                let x = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: f)
+                x.expectsMediaDataInRealTime = false
+                guard let entreeA, lecteur.canAdd(o), ecrivain.canAdd(x) else { throw ErreurCompression.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
+                x.marksOutputTrackAsEnabled = try await p.load(.isEnabled)
+                entreeA.marksOutputTrackAsEnabled = !x.marksOutputTrackAsEnabled
+                lecteur.add(o); ecrivain.add(x)
+                entrees[p.trackID] = x
+                let g = AVAssetWriterInputGroup(inputs: [entreeA, x], defaultInput: x.marksOutputTrackAsEnabled ? x : entreeA)
+                if ecrivain.canAdd(g) { ecrivain.add(g) }
+                suivis.append((o, x))
+            }
+            for t in [AVMediaType.timecode, .metadata] { for p in try await asset.loadTracks(withMediaType: t) {
                 guard let f = try await p.load(.formatDescriptions).first else { continue }
                 let o = AVAssetReaderTrackOutput(track: p, outputSettings: nil)
-                let x = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: f)
+                let x = AVAssetWriterInput(mediaType: t, outputSettings: nil, sourceFormatHint: f)
                 x.expectsMediaDataInRealTime = false
+                x.marksOutputTrackAsEnabled = try await p.load(.isEnabled)
                 guard lecteur.canAdd(o), ecrivain.canAdd(x) else { continue }
-                let lien = AVAssetTrack.AssociationType.metadataReferent.rawValue
-                if x.canAddTrackAssociation(withTrackOf: entreeV, type: lien) { x.addTrackAssociation(withTrackOf: entreeV, type: lien) }
                 lecteur.add(o); ecrivain.add(x)
+                entrees[p.trackID] = x
                 suivis.append((o, x))
+            } }
+            // les mêmes liens entre pistes : quelle information décrit quelle piste, quelle stéréo remplace le son spatial
+            for p in try await asset.load(.tracks) {
+                guard let x = entrees[p.trackID] else { continue }
+                for lien in try await p.load(.availableTrackAssociationTypes) {
+                    for cible in try await p.loadAssociatedTracks(ofType: lien) {
+                        if let y = entrees[cible.trackID], x.canAddTrackAssociation(withTrackOf: y, type: lien.rawValue) { x.addTrackAssociation(withTrackOf: y, type: lien.rawValue) }
+                    }
+                }
             }
         }
 
         // date, lieu, appareil… repris de l'original
-        let meta = try await asset.load(.metadata)
+        var meta = try await asset.load(.metadata)
+        if let date, !meta.contains(where: { $0.identifier == .quickTimeMetadataCreationDate }) {        // même raison que `exifManquant`
+            let m = AVMutableMetadataItem()
+            m.identifier = .quickTimeMetadataCreationDate
+            m.value = ecrire(date, "yyyy-MM-dd'T'HH:mm:ssxx") as NSString
+            m.dataType = kCMMetadataBaseDataType_UTF8 as String
+            meta.append(m)
+        }
         ecrivain.metadata = meta
 
         guard lecteur.startReading() else { throw lecteur.error ?? ErreurCompression.message(String(localized: "This video can't be read.")) }
@@ -645,6 +706,11 @@ enum Compresseur {
             guard let a = try await original.loadTracks(withMediaType: t).first, let b = try await n.loadTracks(withMediaType: t).first else { throw ErreurCompression.message(String(localized: "The result is incomplete.")) }
             let da = try await a.load(.timeRange).duration.seconds, db = try await b.load(.timeRange).duration.seconds
             guard abs(da - db) <= max(0.3, 0.01 * da) else { throw ErreurCompression.message(String(localized: "The result is incomplete.")) }
+        }
+        let sons = try await original.loadTracks(withMediaType: .audio), gardes = try await n.loadTracks(withMediaType: .audio)
+        for p in sons {
+            guard let f = try await p.load(.formatDescriptions).first, CMFormatDescriptionGetMediaSubType(f) == apac else { continue }
+            guard gardes.count >= 2 else { throw ErreurCompression.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
         }
         guard let p = try await n.loadTracks(withMediaType: .video).first else { return }
         let l = try AVAssetReader(asset: n)

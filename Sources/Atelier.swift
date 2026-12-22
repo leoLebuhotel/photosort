@@ -183,13 +183,15 @@ final class Atelier {
         if a.mediaType == .video {
             let f = Compresseur.dossier.appendingPathComponent("\(uuid).mov")
             do {
-                try await Compresseur.encoderVideo(s.principal, q: r.qualite, cote: r.cote, sortie: f, avance: { avance(0.3 + 0.7 * $0) }, arret: arret)
+                try await Compresseur.encoderVideo(s.principal, q: r.qualite, cote: r.cote, sortie: f, date: a.creationDate, avance: { avance(0.3 + 0.7 * $0) }, arret: arret)
             } catch { try? FileManager.default.removeItem(at: f); throw error }
             return try pret(f, nil, base + ".MOV")
         }
         let f = Compresseur.dossier.appendingPathComponent("\(uuid).heic")
         do {
-            _ = try await Task.detached(priority: .utility) { try Compresseur.encoderPhoto(s.principal, q: r.qualite, cote: r.cote, octets: s.octets, sortie: f) }.value
+            _ = try await Task.detached(priority: .utility) {
+                try Compresseur.encoderPhoto(s.principal, q: r.qualite, cote: r.cote, octets: s.octets, sortie: f, exif: Compresseur.exifManquant(s.principal, date: a.creationDate, capture: a.mediaSubtypes.contains(.photoScreenshot)))
+            }.value
             try Compresseur.verifier(photo: f, original: s.principal, cote: r.cote, accepte: r.sansStyle == true ? ["style"] : [])
             avance(0.9)
             let anime = r.sansLive == true ? nil : try copierAnime(s, uuid, avec: f)

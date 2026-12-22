@@ -70,7 +70,7 @@ Compresser    votre Mac prépare les versions plus légères pendant que vous tr
               de remplacer. Date, lieu, appareil, albums, favori, nom, HDR et profondeur des portraits sont gardés.
               Un original n'est supprimé qu'une fois sa nouvelle version relue dans Photos ; s'il manque quelque chose, il reste.
               Photo Sort dit ce qui ne l'est pas : noms des personnes (Photos les reconnaît à nouveau), annulation
-              d'une retouche (sauf portraits et Live Photos rendues fixes), style photographique réglable, son spatial. Légendes et mots-clés sont gardés à partir de macOS 27.
+              d'une retouche (sauf portraits et Live Photos rendues fixes), style photographique réglable. Légendes et mots-clés sont gardés à partir de macOS 27.
 La place revient quand « Supprimés récemment » est vidé, automatiquement après 30 jours.
 
 

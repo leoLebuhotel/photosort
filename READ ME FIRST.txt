@@ -83,7 +83,7 @@ Compress    your Mac prepares the smaller versions while you keep sorting, check
             An original is only deleted once its new version has been read back in Photos; if anything is missing, it stays.
             Photo Sort tells you what won't be: people's names (Photos recognizes them again), the ability to
             undo an edit (except portraits and Live Photos made still), adjustable
-            Photographic Style, spatial audio. Captions and keywords are kept on macOS 27 or newer.
+            Photographic Style. Captions and keywords are kept on macOS 27 or newer.
 Space comes back when Recently Deleted is emptied, automatically after 30 days.
 
 

@@ -285,7 +285,8 @@
 "Sort" = "Trier";
 "Sound" = "Son";
 "Space" = "Espace";
-"Spatial audio, which becomes stereo" = "Le son spatial, qui devient stéréo";
+"Its spatial audio couldn't be kept, so it was left untouched." = "Son spatial impossible à garder : laissée telle quelle.";
+"It holds several pictures (animated or spatial), so it was left untouched." = "Elle contient plusieurs images (animée ou spatiale) : laissée telle quelle.";
 "Spatial video: it would lose its depth, so it was left untouched." = "Vidéo spatiale : elle perdrait son relief, elle est donc laissée telle quelle.";
 "Start with suggestions" = "Commencez par les suggestions";
 "Stop" = "Arrêter";
