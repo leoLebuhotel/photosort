@@ -29,11 +29,12 @@ struct PhotoSortApp: App {
 
 /// Ce que l'on peut faire sur la photo affichée : au clavier, à la souris, dans les menus.
 enum Action: String, CaseIterable, Identifiable {
-    case jeter, garder, compresser, raw, jpeg, favori, album, zoom, comparer, semblables, infos, live, lecture, son
+    case jeter, garder, compresser, raw, jpeg, favori, album, zoom, comparer, semblables, infos, live, lecture, son, grille
     var id: String { rawValue }
 
     /// Celles dont on peut changer la touche dans les réglages (les flèches ne changent pas).
-    static let reglables: [Action] = [.raw, .jpeg, .favori, .album, .zoom, .comparer, .semblables, .infos, .live, .son]
+    /// La grille est en dernier : si quelqu'un a déjà mis G ailleurs, sa touche garde son action.
+    static let reglables: [Action] = [.raw, .jpeg, .favori, .album, .zoom, .comparer, .semblables, .infos, .live, .son, .grille]
 
     var titre: String {
         switch self {
@@ -51,6 +52,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .live: return String(localized: "Remove Live Photo Motion")
         case .lecture: return String(localized: "Play or Pause")
         case .son: return String(localized: "Sound")
+        case .grille: return String(localized: "Similar Photos: Grid or One by One")
         }
     }
 
@@ -66,6 +68,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .infos: return "i"
         case .live: return "l"
         case .son: return "m"
+        case .grille: return "g"
         default: return ""
         }
     }
@@ -135,6 +138,7 @@ struct Menus: Commands {
             action(.zoom, "=")
             action(.comparer, "d")
             action(.semblables, "d", [.command, .shift])
+            action(.grille, "g")
             action(.infos, "i")
         }
         CommandGroup(replacing: .help) {

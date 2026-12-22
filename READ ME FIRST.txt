@@ -20,7 +20,8 @@ in iCloud ("Optimize Mac Storage"), that's fine: each one is downloaded when you
 HOME
 ----
 Photo Sort opens on Home: what is left, photos or videos, the order, then what to sort: everything, suggestions,
-a type, an album, a year or a month. While sorting, Esc or the back arrow returns to Home (also Shift-Cmd-H).
+a type, an album, a year or a month. It also shows the size of your library and how much is sorted, as does the
+bottom of the sidebar. While sorting, Esc or the back arrow returns to Home (also Shift-Cmd-H).
 
 
 SORT
@@ -31,17 +32,17 @@ Down arrow     compress           or drag it down; then left and right arrows to
 Up arrow, Cmd-Z   undo            as far back as you like
 R or J         RAW + JPEG photo: keep only the RAW, or only the JPEG; the right arrow keeps both
 Space or Z     zoom               pinch or double-click also work; Space plays or pauses a video
-F favorite    A add to an album    C compare with a similar photo    S see the similar photos together
+F favorite    A add to an album    C compare with a similar photo    S go through similar photos (G: in a grid)
 I details     M sound
 L              Live Photo: remove the motion (or put it back), then keep or compress as usual; the picture stays.
                Hold L to watch the motion again, with sound.
 
 You can change the letters in Settings (Cmd-comma). Every action is also in the Photo menu.
 The filter button chooses photos or videos, the order, the size, a year, and a goal such as 10 minutes.
-At the top, the trash shows the space and the number of items waiting to be deleted; click it to open Review.
-Similar photos, under the photo: click them (or press S) to open a grid with all the photos, the main one included. Under each
-one, click Keep or Delete (or press 1 to 9). Click a photo to see it in full, with the arrows and every sorting command; Esc goes
-back to the grid. "Next Photo" (Return) saves everything, and a single undo reverts it.
+At the top, the trash shows the space your choices will free, deletions and compressions, and how many there are; click it to open Review.
+Similar photos, under the photo: click them (or press S) to go through them one by one, the main one included, with the arrows and
+every sorting command. After the last one, a grid shows them all. G switches between the two at any time. In the grid, click Keep or
+Delete under each one (or press 1 to 9). "Next Photo" (Return) saves everything, and a single undo reverts it.
 "Main Photo Only" (Esc) leaves the grid without saving: your next choice applies only to the photo shown.
 You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
 

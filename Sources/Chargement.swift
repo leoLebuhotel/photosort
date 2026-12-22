@@ -182,26 +182,64 @@ final class LecteurVideo {
     var temps: Double = 0
     var enPause = false
     var muet = true { didSet { lecteur?.isMuted = muet } }
+    /// La vue qui montre la vidéo. Celle d'avant finit de sortir alors que la suivante est déjà là : elle ne doit plus rien arrêter.
+    private(set) var vue: UUID?
+    @ObservationIgnored private var cle = ""
+    /// Les vidéos vues ou préparées, en pause : elles partent tout de suite, sans être redemandées à iCloud.
+    @ObservationIgnored private var pretes: [(cle: String, lecteur: AVPlayer)] = []
+    @ObservationIgnored private var demandes: [String: PHImageRequestID] = [:]
+    @ObservationIgnored private var suivantes: Set<String> = []
     @ObservationIgnored private var boucle: NSObjectProtocol?
     @ObservationIgnored private var suivi: Any?
 
-    func charger(_ a: PHAsset) async {
+    /// Change si la vidéo est retouchée.
+    static func cle(_ a: PHAsset) -> String { "\(a.localIdentifier)|\(a.modificationDate?.timeIntervalSince1970 ?? 0)" }
+
+    func charger(_ a: PHAsset, vue v: UUID) {
         arreter()
-        guard !(a is ElementDemo) else { duree = a.duration; return }
+        vue = v; cle = Self.cle(a)
+        duree = a.duration; temps = 0; enPause = false
+        if let l = pretes.first(where: { $0.cle == cle })?.lecteur, l.currentItem?.status != .failed { lire(l, duree: a.duration) } else { demander(a) }
+        trier()
+    }
+
+    /// Les prochaines vidéos, demandées d'avance : une vidéo qui n'est que sur iCloud a déjà commencé à arriver quand on y vient.
+    func preparer(_ l: [PHAsset]) {
+        suivantes = Set(l.map(Self.cle))
+        for a in l where !pretes.contains(where: { $0.cle == Self.cle(a) }) { demander(a) }
+        trier()
+    }
+
+    private func demander(_ a: PHAsset) {
+        let k = Self.cle(a), d = a.duration
+        guard demandes[k] == nil, !(a is ElementDemo) else { return }
         let o = PHVideoRequestOptions()
         o.isNetworkAccessAllowed = true
         o.deliveryMode = .automatic
-        o.progressHandler = { p, _, _, _ in DispatchQueue.main.async { self.progres = p } }
-        let item: AVPlayerItem? = await withCheckedContinuation { c in
-            PHImageManager.default().requestPlayerItem(forVideo: a, options: o) { i, _ in c.resume(returning: i) }
-        }
-        progres = nil
-        guard !Task.isCancelled, let item else { return }
-        lire(item, duree: a.duration)
+        o.progressHandler = { p, _, _, _ in DispatchQueue.main.async { if self.cle == k { self.progres = p } } }
+        demandes[k] = PHImageManager.default().requestPlayerItem(forVideo: a, options: o) { i, _ in DispatchQueue.main.async { self.recevoir(i, k, duree: d) } }
     }
 
-    func lire(_ item: AVPlayerItem, duree d: Double) {
+    func recevoir(_ item: AVPlayerItem?, _ k: String, duree d: Double) {
+        demandes[k] = nil
+        if cle == k { progres = nil }
+        guard let item, cle == k || suivantes.contains(k) else { return }
         let l = AVPlayer(playerItem: item)
+        pretes = pretes.filter { $0.cle != k }.suffix(5) + [(k, l)]
+        if cle == k { lire(l, duree: d) }
+    }
+
+    /// Ce que l'on n'attend plus ne ralentit pas le reste.
+    private func trier() {
+        for (k, id) in demandes where k != cle && !suivantes.contains(k) { PHImageManager.default().cancelImageRequest(id); demandes[k] = nil }
+    }
+
+    func lire(_ item: AVPlayerItem, duree d: Double) { lire(AVPlayer(playerItem: item), duree: d) }
+
+    /// Depuis le début, ou de là où l'on s'était arrêté.
+    private func lire(_ l: AVPlayer, duree d: Double) {
+        let item = l.currentItem, ici = l.currentTime().seconds, finie = ici > d - 0.2
+        if finie { l.seek(to: .zero) }
         l.isMuted = muet
         l.preventsDisplaySleepDuringVideoPlayback = false
         boucle = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak l] _ in
@@ -211,7 +249,7 @@ final class LecteurVideo {
             MainActor.assumeIsolated { if self?.enPause == false { self?.temps = t.seconds } }
         }
         duree = d
-        temps = 0
+        temps = finie ? 0 : ici
         enPause = false
         lecteur = l
         l.play()
@@ -232,22 +270,31 @@ final class LecteurVideo {
         lecteur?.pause()
         if let suivi { lecteur?.removeTimeObserver(suivi) }
         if let boucle { NotificationCenter.default.removeObserver(boucle) }
-        suivi = nil; boucle = nil; lecteur = nil; progres = nil
+        suivi = nil; boucle = nil; lecteur = nil; progres = nil; vue = nil; cle = ""
     }
+
+    /// Cette vue disparaît : on arrête, sauf si une autre a déjà pris la suite.
+    func quitter(_ v: UUID) { if vue == v { arreter(); trier() } }
+
+    /// On quitte l'écran : plus rien à lire ni à attendre.
+    func fermer() { arreter(); suivantes = []; pretes = []; trier() }
 }
 
 struct VueVideo: View {
     let asset: PHAsset
     @Bindable var lecture: LecteurVideo
+    @State private var cle = UUID()
 
     var body: some View {
         ZStack {
             VueImage(asset: asset)
-            if let l = lecture.lecteur { CoucheVideo(lecteur: l).allowsHitTesting(false) }
-            if let p = lecture.progres, p < 1 { JaugeICloud(progres: p) }
+            if lecture.vue == cle {
+                if let l = lecture.lecteur { CoucheVideo(lecteur: l).allowsHitTesting(false) }
+                if let p = lecture.progres, p < 1 { JaugeICloud(progres: p) }
+            }
         }
-        .task(id: asset.localIdentifier) { await lecture.charger(asset) }
-        .onDisappear { lecture.arreter() }
+        .task(id: asset.localIdentifier) { lecture.charger(asset, vue: cle) }
+        .onDisappear { lecture.quitter(cle) }
     }
 }
 

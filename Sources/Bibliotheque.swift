@@ -276,16 +276,21 @@ final class Bibliotheque {
     var comptes: [String: Int] { comptes(Filtre()) }
 
     /// Les mêmes, parmi ce que le filtre laisse passer : pour l'accueil. « total » compte aussi ce qui est déjà trié.
+    /// « octets » : la place prise par ce total ; « octetsTries » : par ce qui est trié.
     func comptes(_ f: Filtre) -> [String: Int] {
         if memoVersion != version { memo = [:]; memoBilan = nil; memoVersion = version }
         let cle = f.actif ? Stockage.json(Filtre(media: f.media, horsAlbum: f.horsAlbum, sansFavoris: f.sansFavoris, tailleMin: f.tailleMin, annee: f.annee, visages: f.visages)) ?? "?" : "c"
         if let c = memo[cle] { return c }
         let passe = { (id: String) in !f.actif || self.correspond(id, f) }
         var c: [String: Int] = [:]
+        var octets = 0, tries = 0
         let (md, an) = Self.aujourdhui
         for (i, id) in l.tous.enumerated() where passe(id) {
+            let o = Int(fiches[id]?.total ?? 0), ch = choix(id)
             c["total", default: 0] += 1
-            switch choix(id) {
+            octets += o
+            if ch != nil { tries += o }
+            switch ch {
             case nil:
                 c["tout", default: 0] += 1
                 if l.jours[i] == md && l.annees[i] < an { c["cejour", default: 0] += 1 }
@@ -295,11 +300,20 @@ final class Bibliotheque {
             default: break
             }
         }
+        c["octets"] = octets; c["octetsTries"] = tries
         for a in l.albums { c["al" + a.id] = a.ids.reduce(0) { $0 + (choix($1) == nil && passe($1) ? 1 : 0) } }
         for (id, p) in gens.photos { c["p" + id] = p.reduce(0) { $0 + (l.parId[$1] != nil && choix($1) == nil && passe($1) ? 1 : 0) } }
         for t in l.types { c["t\(t.id)"] = t.ids.reduce(0) { $0 + (choix($1) == nil && passe($1) ? 1 : 0) } }
         memo[cle] = c
         return c
+    }
+
+    /// La place prise par toute la photothèque, et par ce qui est déjà trié. nil tant que les tailles ne sont pas toutes mesurées.
+    var place: (total: Int64, triee: Int64)? {
+        guard charge, mesure == nil else { return nil }
+        let c = comptes
+        guard let t = c["octets"], t > 0 else { return nil }
+        return (Int64(t), Int64(c["octetsTries"] ?? 0))
     }
 
     /// Aujourd'hui (mois × 100 + jour) et l'année en cours : pour « On This Day ».
@@ -364,15 +378,22 @@ final class Bibliotheque {
     var aSupprimer: [PHAsset] { l.tous.filter { choix($0) == .jeter }.compactMap { l.parId[$0] } }
     var aCompresser: [PHAsset] { l.tous.filter { choix($0) == .compresser }.compactMap { l.parId[$0] } }
 
+    /// La place que ce choix libère : tout l'élément s'il est supprimé, une estimation s'il est compressé.
+    func gain(_ a: PHAsset, _ d: Decision) -> Int64 {
+        switch d.choix {
+        case .garder: return 0
+        case .jeter: return taille(a)
+        case .compresser: return max(0, taille(a) - Compresseur.estimer(a, d.reglage ?? Reglage(qualite: 60, cote: 0), fiche(a)))
+        }
+    }
+
     var bilan: Bilan {
         _ = comptes                                    // remet les mémos à jour si besoin
         if let b = memoBilan { return b }
         var b = Bilan()
         for (id, d) in decisions where d.choix != .garder {
             guard let a = l.parId[id] else { continue }
-            let o = taille(a)
-            if d.choix == .jeter { b.aSupprimer += 1; b.octetsSupprimes += o }
-            else { b.aCompresser += 1; b.gain += max(0, o - Compresseur.estimer(a, d.reglage ?? Reglage(qualite: 60, cote: 0), fiche(a))) }
+            if d.choix == .jeter { b.aSupprimer += 1; b.octetsSupprimes += gain(a, d) } else { b.aCompresser += 1; b.gain += gain(a, d) }
         }
         memoBilan = b
         return b

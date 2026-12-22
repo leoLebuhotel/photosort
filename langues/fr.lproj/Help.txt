@@ -8,7 +8,8 @@ Rien ne quitte votre Mac, et rien ne change dans Photos sans votre accord.
 ACCUEIL
 -------
 Photo Sort s'ouvre sur l'accueil : ce qui reste, photos ou vidéos, l'ordre, puis quoi trier : tout, les suggestions,
-un type, un album, une année ou un mois. Pendant le tri, Échap ou la flèche de retour y ramène (aussi Maj-Cmd-H).
+un type, un album, une année ou un mois. La taille de la photothèque et la part déjà triée s'y affichent, et restent visibles en bas
+de la barre latérale. Pendant le tri, Échap ou la flèche de retour y ramène (aussi Maj-Cmd-H).
 
 
 TRIER
@@ -19,17 +20,17 @@ Flèche bas       compresser       ou glissez-la vers le bas ; puis flèches gau
 Flèche haut, Cmd-Z   annuler      aussi loin que vous voulez
 R ou J           photo RAW + JPEG : ne garder que le RAW, ou que le JPEG ; la flèche droite garde les deux
 Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vidéo, Espace : lecture ou pause
-F favori    A ajouter à un album    C comparer avec une semblable    S voir les semblables ensemble
+F favori    A ajouter à un album    C comparer avec une semblable    S passer les semblables ensemble (G : en grille)
 I infos     M son
 L           Live Photo : retirer l'animation (ou la remettre), puis gardez ou compressez comme d'habitude ; l'image reste.
             Maintenez L pour revoir l'animation avec le son.
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
-En haut, la corbeille indique la place et le nombre d'éléments en attente de suppression ; un clic ouvre la revue.
-Photos semblables, sous la photo : un clic (ou S) ouvre la grille avec toutes les photos, la principale comprise. Sous chacune,
-cliquez Garder ou Supprimer (ou les touches 1 à 9). Un clic sur une photo l'ouvre en grand, avec les flèches et toutes les commandes
-du tri ; Échap revient à la grille. « Suivant » (Entrée) enregistre le tout, et une seule annulation le défait.
+En haut, la corbeille indique la place que vos choix vont libérer, suppressions et compressions, et leur nombre ; un clic ouvre la revue.
+Photos semblables, sous la photo : un clic (ou S) les passe une par une, la principale comprise, avec les flèches et toutes les
+commandes du tri. Après la dernière, la grille les montre toutes. G passe de l'une à l'autre à tout moment. Dans la grille, cliquez
+Garder ou Supprimer sous chacune (ou les touches 1 à 9). « Suivant » (Entrée) enregistre le tout, et une seule annulation le défait.
 « Photo principale seule » (Échap) quitte la grille sans rien enregistrer : le choix suivant ne vaut que pour la photo affichée.
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
 

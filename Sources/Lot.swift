@@ -1,5 +1,5 @@
-// Les photos semblables d'une photo du tri, décidées ensemble : une grille avec toutes les photos, chacune gardée, à supprimer ou à compresser.
-// C'est un brouillon : rien n'est enregistré avant « Suivant ». Quitter la grille ne change rien.
+// Les photos semblables d'une photo du tri, décidées ensemble : une par une en grand, ou toutes dans une grille ; chacune gardée, à supprimer ou à compresser.
+// C'est un brouillon : rien n'est enregistré avant « Suivant », dans la grille. Quitter le groupe ne change rien.
 import Photos
 import SwiftUI
 
@@ -12,10 +12,19 @@ struct Lot {
     private(set) var choix: [String: Decision]
     private(set) var fixes: Set<String>             // Live Photos dont on retire l'animation, gardées ou compressées
     private var avant: [(choix: [String: Decision], fixes: Set<String>, vue: String?)] = []
-    var vue: String?                    // la photo ouverte en grand ; nil : la grille
+    var vue: String? {                  // la photo ouverte en grand ; nil : la grille
+        didSet { if let vue { derniere = vue } else { grilleVue = true } }
+    }
+    private var derniere: String?
+    private var grilleVue: Bool
+
+    /// En revenant de la grille : la photo où l'on en était.
+    var reprise: String { derniere ?? principale }
+    /// On vient d'ouvrir le groupe et rien n'est choisi : en sortir ne perd rien.
+    var intact: Bool { !grilleVue && !peutAnnuler }
 
     /// Tout est gardé au départ, sauf ce qui a déjà un choix.
-    init(principale: String, ids: [String], doublons: Bool = false, meilleure: String? = nil, deja: [String: Decision] = [:], fixes: Set<String> = []) {
+    init(principale: String, ids: [String], grille: Bool = false, doublons: Bool = false, meilleure: String? = nil, deja: [String: Decision] = [:], fixes: Set<String> = []) {
         self.principale = principale
         self.ids = [principale] + ids.filter { $0 != principale }
         self.doublons = doublons
@@ -23,6 +32,8 @@ struct Lot {
         self.deja = deja
         choix = [:]
         self.fixes = fixes
+        vue = grille ? nil : principale
+        grilleVue = grille
         for id in self.ids { poser(id, deja[id] ?? Decision(choix: .garder)) }
     }
 
@@ -48,7 +59,7 @@ struct Lot {
     }
 
     /// Le choix complet, animation comprise.
-    private func final(_ id: String) -> Decision {
+    func final(_ id: String) -> Decision {
         let d = choix[id] ?? Decision(choix: .garder)
         switch d.choix {
         case .jeter: return d
@@ -66,7 +77,10 @@ struct Lot {
     mutating func annuler() { if let a = avant.popLast() { (choix, fixes, vue) = a } }
 
     /// La photo d'après ; après la dernière, la grille.
-    mutating func avancer() { vue = vue.flatMap { ids.firstIndex(of: $0) }.flatMap { ids.indices.contains($0 + 1) ? ids[$0 + 1] : nil } }
+    mutating func avancer() {
+        vue = vue.flatMap { ids.firstIndex(of: $0) }.flatMap { ids.indices.contains($0 + 1) ? ids[$0 + 1] : nil }
+        if vue == nil { derniere = nil }
+    }
 
     /// Ce qui sera enregistré. Une photo supprimée retient celle qui reste : Photo Sort vérifie qu'elle est encore là juste avant de supprimer.
     func decisions(presents: Set<String>, raison: Raison? = nil) -> [String: Decision] {
@@ -96,6 +110,7 @@ struct GrilleLot: View {
     let marquer: (PHAsset, Choix) -> Void
     let fixer: (PHAsset) -> Void
     let tout: (Choix) -> Void
+    let uneParUne: () -> Void
     let quitter: () -> Void
     let valider: () -> Void
     @Environment(Bibliotheque.self) private var biblio
@@ -104,8 +119,17 @@ struct GrilleLot: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("Choose Keep or Delete under each photo. Click a photo to see it in full.")
-                .font(.callout).foregroundStyle(.secondary).padding(.top, 14)
+            HStack(spacing: 14) {
+                Text("Choose Keep or Delete under each photo. Click a photo to see it in full.").font(.callout).foregroundStyle(.secondary)
+                Button(action: uneParUne) {
+                    HStack(spacing: 6) {
+                        Label("One by One", systemImage: "rectangle.portrait.on.rectangle.portrait.angled")
+                        Text(Action.grille.touche.uppercased()).font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                }
+                .help("See them one by one, in full")
+            }
+            .padding(.top, 12).padding(.horizontal, 20)
             GeometryReader { g in
                 let zone = CGSize(width: g.size.width - 40, height: g.size.height - 28), (c, h) = disposition(zone)
                 ScrollView {
@@ -188,7 +212,7 @@ struct GrilleLot: View {
     }
 
     private var barre: some View {
-        let jetes = elements.filter { lot.etat($0.localIdentifier) == .jeter }, o = jetes.reduce(Int64(0)) { $0 + biblio.taille($1) }
+        let jetes = elements.filter { lot.etat($0.localIdentifier) == .jeter }, o = elements.reduce(Int64(0)) { $0 + biblio.gain($1, lot.final($1.localIdentifier)) }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 if jetes.count == elements.count { Label("Nothing is kept", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }

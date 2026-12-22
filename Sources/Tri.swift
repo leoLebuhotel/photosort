@@ -111,7 +111,7 @@ struct Tri: View {
             if !prete { preparer() }
             DispatchQueue.main.async { focus = true }
         }
-        .onDisappear { quitterLot(); nav.debrancher(cle); Images.oublier() }
+        .onDisappear { quitterLot(); nav.debrancher(cle); Images.oublier(); lecture.fermer() }
         .onChange(of: nav.filtre) { if suggestion == nil { preparer() } }
         .onChange(of: biblio.l.tous.count) { completer() }
         .onChange(of: biblio.retour.n) { revenir(biblio.retour.ids) }
@@ -274,7 +274,7 @@ struct Tri: View {
         return g.filter { $0 != id }.compactMap { biblio.asset($0) }
     }
 
-    /// Sous la photo : un seul bouton, qui ouvre la grille. Les flèches, elles, ne concernent que la photo affichée.
+    /// Sous la photo : un seul bouton, qui les ouvre une par une. Les flèches, elles, ne concernent que la photo affichée.
     private func bande(_ a: PHAsset) -> some View {
         let s = semblables(a), tousJetes = s.allSatisfy { biblio.choix($0) == .jeter }, montrees = s.prefix(8)
         return Button { ouvrirLot() } label: {
@@ -286,9 +286,9 @@ struct Tri: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(analyse.t.doublonDe[a.localIdentifier] == nil ? "Similar photos: \(Format.nombre(s.count))" : "Duplicates: \(Format.nombre(s.count))").font(.callout.weight(.medium))
                     if tousJetes { Label("The others are marked to delete", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
-                    else { Text("See them all and choose").font(.caption).foregroundStyle(.secondary) }
+                    else { Text("Go through them one by one").font(.caption).foregroundStyle(.secondary) }
                 }
-                Image(systemName: "square.grid.2x2").foregroundStyle(.secondary)
+                Image(systemName: "square.stack").foregroundStyle(.secondary)
                 Text(Action.semblables.touche.uppercased()).font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
             .lineLimit(1).fixedSize()
@@ -297,14 +297,20 @@ struct Tri: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Open the grid with this photo and all the similar ones")
+        .help("Go through this photo and all the similar ones, one by one. \(Action.grille.touche.uppercased()) shows them in a grid.")
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 
-    /// Une photo de la grille est ouverte : les autres restent à portée de clic, avec leur choix.
+    /// Une photo du groupe est affichée : les autres restent à portée de clic, avec leur choix.
     private func bandeLot(_ l: Lot) -> some View {
         HStack(spacing: 10) {
-            Button { retourGrille() } label: { Label("All Photos", systemImage: "square.grid.2x2") }.help("Back to the grid (Esc)")
+            Button { faire(.grille) } label: {
+                HStack(spacing: 6) {
+                    Label("Grid", systemImage: "square.grid.2x2")
+                    Text(Action.grille.touche.uppercased()).font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+            .help("See them all at once, in a grid")
             ViewThatFits(in: .horizontal) {
                 vignettes(l)
                 ScrollViewReader { r in
@@ -350,10 +356,11 @@ struct Tri: View {
         GrilleLot(lot: l, elements: elements(l), survol: $survol, ouvrir: { ouvrir($0) }, joue: appui.joue) { a, c in
             focus = true
             if c == .compresser { compression = a } else { choisir(c, sur: a) }
-        } fixer: { basculerLive($0); focus = true } tout: { c in lot?.tout(c); focus = true } quitter: { quitterLot() } valider: { validerLot() }
+        } fixer: { basculerLive($0); focus = true } tout: { c in lot?.tout(c); focus = true } uneParUne: { faire(.grille) } quitter: { quitterLot() } valider: { validerLot() }
     }
 
-    private func ouvrirLot() {
+    /// Les semblables, une par une comme dans le tri ; ou toutes à la fois, en grille.
+    private func ouvrirLot(grille: Bool = false) {
         focus = true
         guard let a = principale, lot == nil else { return }
         let s = semblables(a), id = a.localIdentifier
@@ -362,8 +369,8 @@ struct Tri: View {
         let g = double.map { analyse.t.doublons[$0] } ?? analyse.t.groupeDe[id].map { analyse.t.groupes[$0] }
         fermer()
         survol = nil
-        Images.prechauffer([a] + s, pixels: 1024)
-        lot = Lot(principale: id, ids: s.map(\.localIdentifier), doublons: double != nil, meilleure: g?.meilleure, deja: biblio.decisions, fixes: fixes)
+        Images.prechauffer([a] + s, pixels: grille ? 1024 : 2048)
+        lot = Lot(principale: id, ids: s.map(\.localIdentifier), grille: grille, doublons: double != nil, meilleure: g?.meilleure, deja: biblio.decisions, fixes: fixes)
         nav.annulerBrouillon = { annuler() }
     }
 
@@ -376,6 +383,12 @@ struct Tri: View {
     }
 
     private func retourGrille() { fermer(); taireLive(); decale = .zero; lot?.vue = nil }
+
+    /// G : de l'une à l'autre façon de voir le groupe, là où l'on en était. Les choix ne changent pas.
+    private func basculerGrille() {
+        guard let lot else { return ouvrirLot(grille: true) }
+        if surGrille { if let a = biblio.asset(lot.reprise) ?? principale { ouvrir(a) } } else { retourGrille() }
+    }
 
     /// Sans rien enregistrer : les choix suivants ne concernent plus que la photo du tri.
     private func quitterLot() {
@@ -415,7 +428,7 @@ struct Tri: View {
 
     @ToolbarContentBuilder private var outils: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            if lot != nil { Button { reculer() } label: { Label("Back", systemImage: "chevron.left") }.help(surGrille ? "Back to the main photo (Esc)" : "Back to the grid (Esc)") }
+            if let lot { Button { reculer() } label: { Label("Back", systemImage: "chevron.left") }.help(surGrille || lot.intact ? "Back to the main photo (Esc)" : "Back to the grid (Esc)") }
             else if parPersonne { Button { sortir() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to People (Esc)") }
             else if suggestion == nil { Button { sortir() } label: { Label("Home", systemImage: "chevron.left") }.help("Back to Home (Esc)") }
             else { Button { sortir() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to Suggestions (Esc)") }
@@ -424,14 +437,15 @@ struct Tri: View {
             let b = biblio.bilan
             Button { nav.destination = .revue } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "trash").foregroundStyle(b.aSupprimer > 0 ? .red : .secondary)
-                    Text(Format.taille(b.octetsSupprimes)).fontWeight(.semibold)
-                    Text("(\(Format.nombre(b.aSupprimer)))").foregroundStyle(.secondary)
+                    // seulement des éléments à compresser : pas de corbeille
+                    if b.aSupprimer == 0 && b.aCompresser > 0 { Image(systemName: "arrow.down.right.and.arrow.up.left").foregroundStyle(.blue) }
+                    else { Image(systemName: "trash").foregroundStyle(b.aSupprimer > 0 ? .red : .secondary) }
+                    Text(Format.taille(b.place)).fontWeight(.semibold)
+                    Text("(\(Format.nombre(b.nombre)))").foregroundStyle(.secondary)
                 }
                 .monospacedDigit().fixedSize().padding(.horizontal, 4)
             }
-            .help("Waiting to be deleted: \(Format.taille(b.octetsSupprimes)), \(Format.n(b.aSupprimer, .element)). Click to review.")
-            .accessibilityLabel("Waiting to be deleted: \(Format.taille(b.octetsSupprimes)), \(Format.n(b.aSupprimer, .element)). Click to review.")
+            .help(attente(b)).accessibilityLabel(attente(b))
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { annuler() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.disabled(!(lot?.peutAnnuler ?? biblio.peutAnnuler)).help("Undo the last choice (↑ or ⌘Z)")
@@ -443,6 +457,11 @@ struct Tri: View {
             Button { faire(.zoom) } label: { Label("Zoom", systemImage: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass") }.help("Zoom (Z or Space)").disabled(courant?.mediaType != .image || surGrille)
             Button { nav.infos.toggle() } label: { Label("Info", systemImage: "info.circle") }.help("Show or hide details (I)").disabled(surGrille)
         }
+    }
+
+    /// Ce que cache le total en haut : la part des suppressions, et celle de la compression.
+    private func attente(_ b: Bilan) -> String {
+        String(localized: "\(Format.taille(b.place)) will be freed: \(Format.taille(b.octetsSupprimes)) by deleting (\(Format.nombre(b.aSupprimer))), about \(Format.taille(b.gain)) by compressing (\(Format.nombre(b.aCompresser))). Click to review.")
     }
 
     // MARK: - Fin et pause
@@ -528,13 +547,15 @@ struct Tri: View {
     }
 
     /// Un pas en arrière : le zoom, puis la grille, puis la photo du tri, puis l'accueil.
-    private func reculer() {
-        if zoom || compare != nil { fermer() } else if surGrille { quitterLot() } else if lot != nil { retourGrille() } else { sortir() }
-    }
+    private func reculer() { if zoom || compare != nil { fermer() } else if lot != nil { reculerLot() } else { sortir() } }
+
+    /// Des choix sont faits : la grille les montre, à valider ou à laisser. Sinon, on ressort directement.
+    private func reculerLot() { if surGrille || lot?.intact == true { quitterLot() } else { retourGrille() } }
 
     private func faire(_ a: Action) {
         guard !pause else { return }
-        if a == .semblables { if lot == nil { ouvrirLot() } else if surGrille { quitterLot() } else { retourGrille() }; return }
+        if a == .semblables { return lot == nil ? ouvrirLot() : reculerLot() }
+        if a == .grille { return basculerGrille() }
         guard let c = cible else { return }
         if surGrille && [.zoom, .comparer, .infos, .lecture, .son].contains(a) {     // depuis la grille : d'abord l'ouvrir en grand
             ouvrir(c)
@@ -550,7 +571,7 @@ struct Tri: View {
         case .album: album = c
         case .zoom: if zoom { fermer() } else { agrandir(nil) }
         case .comparer: if compare != nil { fermer() } else { zoom = false; compare = autre(c); if compare == nil { montrer(String(localized: "No similar photo")) } }
-        case .semblables: break
+        case .semblables, .grille: break
         case .infos: nav.infos.toggle()
         case .live: basculerLive(c)
         case .lecture: lecture.basculer()
@@ -597,11 +618,11 @@ struct Tri: View {
     }
 
     private func compter(_ a: PHAsset, _ d: Decision) {
-        let o = biblio.taille(a)
+        seance.place += biblio.gain(a, d)
         switch d.choix {
-        case .jeter: seance.jetes += 1; seance.place += o
+        case .jeter: seance.jetes += 1
         case .garder: seance.gardes += 1
-        case .compresser: seance.compresses += 1; seance.place += max(0, o - Compresseur.estimer(a, d.reglage ?? Reglage(qualite: 60, cote: 0), biblio.fiche(a)))
+        case .compresser: seance.compresses += 1
         }
     }
 
@@ -654,8 +675,12 @@ struct Tri: View {
         zoom = false; compare = nil
     }
 
-    /// Les 6 suivantes : on peut enchaîner vite sans attendre.
-    private func prechauffer() { Images.prechauffer(file.dropFirst(position + 1).prefix(6).compactMap { biblio.asset($0) }, pixels: 2048) }
+    /// Les 6 suivantes, dont 2 vidéos au plus : on peut enchaîner vite sans attendre.
+    private func prechauffer() {
+        let l = file.dropFirst(position + 1).prefix(6).compactMap { biblio.asset($0) }
+        Images.prechauffer(l, pixels: 2048)
+        lecture.preparer(Array(l.filter { $0.mediaType == .video }.prefix(2)))
+    }
 }
 
 extension PHAsset: @retroactive Identifiable { public var id: String { localIdentifier } }

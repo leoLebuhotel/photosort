@@ -56,11 +56,19 @@ struct Accueil: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(verbatim: "Photo Sort").font(.largeTitle.bold())
                 Spacer()
-                if libere > 0 { Label("\(Format.taille(libere)) freed in total", systemImage: "sparkles").font(.callout.weight(.medium)).foregroundStyle(.green) }
+                VStack(alignment: .trailing, spacing: 3) {
+                    if let t = biblio.place { Text("Library: \(Format.taille(t.total))").font(.callout.weight(.medium)).help("Edits, hidden originals and Live Photo videos included. Hidden and recently deleted items aren't counted.") }
+                    if libere > 0 { Label("\(Format.taille(libere)) freed in total", systemImage: "sparkles").font(.callout.weight(.medium)).foregroundStyle(.green) }
+                }
             }
             Text(total == 0 ? "Nothing Matches" : restants == 0 ? "Everything is sorted 🎉" : "\(Format.n(restants, mot)) to sort").font(.title3.weight(.medium))
             ProgressView(value: Double(total - restants), total: Double(max(total, 1)))
-            Text("\(Format.nombre(total - restants)) of \(Format.nombre(total)) sorted").font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                Text("\(Format.nombre(total - restants)) of \(Format.nombre(total)) sorted")
+                Spacer()
+                if biblio.place != nil { Text("\(Format.taille(Int64(c["octetsTries"] ?? 0))) of \(Format.taille(Int64(c["octets"] ?? 0))) sorted") }
+            }
+            .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

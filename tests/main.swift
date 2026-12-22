@@ -69,6 +69,52 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
     verifier(lot.vue == "d", "en grand : on passe à la suivante du groupe")
     lot.avancer()
     verifier(lot.vue == nil, "… puis on revient à la grille")
+    var lg = Lot(principale: "b", ids: ["a", "b", "c"])
+    verifier(lg.vue == "b" && lg.intact, "le groupe s'ouvre une par une, sur la photo principale")
+    lg.avancer(); lg.vue = nil
+    verifier(lg.reprise == "a" && !lg.intact, "de la grille, on revient à la photo où l'on en était")
+    lg.vue = "c"; lg.avancer()
+    verifier(lg.vue == nil && lg.reprise == "b", "tout est passé : on reprend au début")
+    lg = Lot(principale: "b", ids: ["a", "b", "c"])
+    lg.marquer("b", .jeter); lg.avancer()
+    verifier(!lg.intact, "un choix est fait : Échap montre la grille au lieu de le perdre")
+    verifier(Lot(principale: "b", ids: ["a"], grille: true).vue == nil, "le groupe peut s'ouvrir en grille")
+
+    titre("Vidéos")
+    let filmA = ElementDemo.creer(9001, graine: 1, variante: 0, date: t0, video: true, portrait: false, genres: [], favori: false, fiche: Fiche())
+    let filmB = ElementDemo.creer(9002, graine: 2, variante: 0, date: t0, video: true, portrait: false, genres: [], favori: false, fiche: Fiche())
+    func film() -> AVPlayerItem { AVPlayerItem(asset: AVMutableComposition()) }
+    let lv = LecteurVideo(), va = UUID(), vb = UUID(), k1 = LecteurVideo.cle(filmA), k2 = LecteurVideo.cle(filmB)
+    lv.charger(filmA, vue: va); lv.recevoir(film(), k1, duree: 5)
+    let premier = lv.lecteur
+    lv.charger(filmB, vue: vb); lv.quitter(va); lv.recevoir(film(), k2, duree: 5)
+    verifier(premier != nil && lv.lecteur != nil && lv.lecteur !== premier, "la vidéo qui sort n'arrête pas la suivante")
+    lv.charger(filmA, vue: va); lv.quitter(vb)
+    verifier(lv.lecteur === premier && lv.vue == va, "revenir en arrière relance la vidéo tout de suite, sans la recharger")
+    lv.recevoir(film(), "autre", duree: 5)
+    verifier(lv.lecteur === premier, "une réponse en retard ne remplace pas la vidéo affichée")
+    lv.quitter(va)
+    verifier(lv.lecteur == nil, "… et elle s'arrête quand on la quitte")
+    let lp = LecteurVideo()
+    lp.preparer([filmA]); lp.recevoir(film(), k1, duree: 5)
+    verifier(lp.lecteur == nil, "une vidéo préparée d'avance ne joue pas")
+    lp.charger(filmA, vue: va)
+    verifier(lp.lecteur != nil, "… et part dès qu'on y arrive")
+
+    titre("Place libérée et taille de la photothèque")
+    let bt = Bibliotheque()
+    for _ in 0..<200 where !bt.charge || bt.mesure != nil || (bt.place?.total ?? 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+    let somme = bt.tous.compactMap { bt.asset($0) }.reduce(Int64(0)) { $0 + bt.taille($1) }
+    verifier(bt.place?.total == somme && bt.place?.triee == 0 && somme > 0, "la taille totale est la somme de tous les éléments")
+    let films = bt.tous.compactMap { bt.asset($0) }.filter { $0.mediaType == .video }, leger = Reglage(qualite: 60, cote: 1920)
+    bt.decider(films[0].localIdentifier, Decision(choix: .jeter))
+    let jete = bt.bilan.place
+    bt.decider(films[1].localIdentifier, Decision(choix: .compresser, reglage: leger))
+    verifier(jete == bt.taille(films[0]) && bt.bilan.place == jete + bt.taille(films[1]) - Compresseur.estimer(films[1], leger, bt.fiche(films[1])) && bt.bilan.gain > 0, "la place à libérer compte les suppressions et la compression")
+    bt.decider(films[2].localIdentifier, Decision(choix: .garder))
+    verifier(bt.place?.triee == films.prefix(3).reduce(Int64(0)) { $0 + bt.taille($1) }, "la part triée suit chaque choix")
+    for _ in 0..<3 { bt.annuler() }
+    verifier(bt.decisions.isEmpty && bt.bilan.place == 0 && bt.place?.triee == 0, "tout annuler ramène à zéro")
 
     titre("Live Photo : retirer l'animation")
     var lf = Lot(principale: "a", ids: ["b", "c", "d"], deja: ["d": Decision(choix: .compresser, reglage: .fixe)])

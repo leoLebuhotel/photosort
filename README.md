@@ -11,7 +11,7 @@ A Mac app to clean up your Apple Photos library. You see your photos one at a ti
 It can also:
 
 - find duplicates, similar shots, blurry photos, old screenshots, handwritten notes and photos of slides
-- open similar photos in a grid and choose which ones to keep, delete or compress
+- go through similar photos one by one or in a grid, and choose which ones to keep, delete or compress
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
 - sort by person, or by several people together, with faces recognized on your Mac
 - sort just one year, one album, one type of photo, or start with the biggest files
@@ -57,7 +57,8 @@ This runs the tests and puts the app in your Applications folder. macOS may ask 
 | F | Favorite |
 | A | Add to an album |
 | C | Compare with a similar photo |
-| S | See the similar photos together |
+| S | Go through the similar photos, one by one |
+| G | Similar photos: switch between the grid and one by one |
 | L | Live Photo: remove the motion, or hold to watch it with sound |
 | I | Info |
 | Esc | Back to the home page |

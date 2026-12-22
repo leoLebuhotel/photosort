@@ -376,6 +376,9 @@
 "Back to Home (Esc)" = "Revenir à l’accueil (Échap)";
 "%@ to sort" = "%@ à trier";
 "%@ of %@ sorted" = "%@ sur %@ triés";
+"%@ sorted" = "%@ triés";
+"Library: %@" = "Photothèque : %@";
+"Edits, hidden originals and Live Photo videos included. Hidden and recently deleted items aren't counted." = "Avec les retouches, les originaux cachés et les vidéos des Live Photos. Les éléments masqués ou supprimés récemment ne sont pas comptés.";
 "%@ to delete" = "%@ à supprimer";
 "%@ to compress" = "%@ à compresser";
 "%@ will be freed once you confirm" = "%@ seront libérés après confirmation";
@@ -428,7 +431,7 @@
 "Original %lld" = "Original %lld";
 "← → choose · P preview · Return to confirm" = "← → choisir · P aperçu · Entrée pour valider";
 "← → choose · ↑ ↓ quality · P preview · Return to confirm" = "← → choisir · ↑ ↓ qualité · P aperçu · Entrée pour valider";
-"Waiting to be deleted: %@, %@. Click to review." = "En attente de suppression : %@, %@. Cliquez pour vérifier.";
+"%@ will be freed: %@ by deleting (%@), about %@ by compressing (%@). Click to review." = "%@ à libérer : %@ en supprimant (%@), environ %@ en compressant (%@). Cliquez pour vérifier.";
 "Keep Only the RAW" = "Ne garder que le RAW";
 "Keep Only the JPEG" = "Ne garder que le JPEG";
 "Keep only the RAW, delete the JPEG" = "Ne garder que le RAW, supprimer le JPEG";
@@ -446,8 +449,11 @@
 "Save these choices and go to the next photo (Return)" = "Valider ces choix et passer à la photo suivante (Entrée)";
 "Similar photos: %@" = "Photos semblables : %@";
 "Duplicates: %@" = "Doublons : %@";
-"See them all and choose" = "Les voir toutes et choisir";
-"Open the grid with this photo and all the similar ones" = "Ouvrir la grille avec cette photo et toutes les semblables";
+"Go through them one by one" = "Les passer une par une";
+"Go through this photo and all the similar ones, one by one. %@ shows them in a grid." = "Passer cette photo et toutes les semblables, une par une. %@ les montre en grille.";
+"See them all at once, in a grid" = "Les voir toutes à la fois, en grille";
+"See them one by one, in full" = "Les voir une par une, en grand";
+"Similar Photos: Grid or One by One" = "Semblables : grille ou une par une";
 "All Photos" = "Toutes les photos";
 "Back to the grid (Esc)" = "Revenir à la grille (Échap)";
 "Back to the main photo (Esc)" = "Revenir à la photo principale (Échap)";

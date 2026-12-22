@@ -51,7 +51,7 @@ struct BarreLaterale: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { etat.padding(12) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { VStack(alignment: .leading, spacing: 10) { etat; place }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.bar) }
     }
 
     private var listeAnnees: [(Int, [Mois])] { Dictionary(grouping: biblio.mois, by: \.annee).sorted { $0.key > $1.key }.map { ($0.key, $0.value) } }
@@ -61,6 +61,11 @@ struct BarreLaterale: View {
     }
 
     private func texte(_ t: String, _ n: Int?, _ d: Destination) -> some View { Text(t).badge(n ?? 0).tag(d) }
+
+    /// La taille de la photothèque et la part déjà triée : visible aussi pendant le tri.
+    @ViewBuilder private var place: some View {
+        if let p = biblio.place { avancement("Library: \(Format.taille(p.total))", Double(p.triee) / Double(p.total), String(localized: "\(Format.taille(p.triee)) sorted")) }
+    }
 
     /// Ce que le Mac fait en ce moment, en une ligne.
     @ViewBuilder private var etat: some View {
