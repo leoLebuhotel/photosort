@@ -429,6 +429,9 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check(!CompressionJob.isStillValid(p, present: true, decision: Decision(choice: .compress, setting: CompressionSetting(quality: 40, maxSide: 0)), signature: "s1"), "setting changed: refused")
     check(!CompressionJob.isStillValid(p, present: true, decision: Decision(choice: .keep), signature: "s1"), "choice changed: refused")
 
+    check(Library.holdsOnly([1: 100, 9: 40], "1:100|9:40") && Library.holdsOnly([1: 100, 5: 50, 7: 9], "1:100|5:50|7:12"), "the new item holds exactly what was prepared")
+    check(!Library.holdsOnly([1: 100, 9: 40], "1:100|9:900") && !Library.holdsOnly([1: 100], "1:100|9:900") && !Library.holdsOnly([1: 100], "1:100|4:3000"), "the full motion or the RAW came back: refused")
+
     title("Prepare, then replace")
     let at = CompressionJob(), lives = lib.allIDs.compactMap { lib.asset($0) }.filter { lib.sizes($0).live > 0 && lib.choice($0) == nil }.prefix(3)
     for x in lives { lib.decide(x.id, Decision(choice: .compress, setting: .still)) }
@@ -576,7 +579,20 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     // an edit that doesn't need the motion: every file goes back, so it can still be changed
     let source = [(T.photo, original), (.fullSizePhoto, shown), (.adjustmentData, filtered)].map { Compressor.FilePart(kind: $0.0.rawValue, file: $0.1, name: $0.1.lastPathComponent) }
     let still = try await CompressionJob.editedParts(source, .still, "test")
-    check(zip(still, source).allSatisfy { $0.kind == $1.kind && FileManager.default.contentsEqual(atPath: $0.file.path, andPath: $1.file.path) } && still.count == 3, "an edited photo made still: original, edited picture and adjustments, to the byte")
+    let same = try zip(still, source).map { x, y in (x.kind == y.kind, try Data(contentsOf: x.file), try Data(contentsOf: y.file)) }
+    check(still.count == 3 && same.allSatisfy { $0.0 && $0.1.starts(with: $0.2) } && same[1].1 == same[1].2 && same[2].1 == same[2].2, "an edited photo made still: original, edited picture and adjustments, to the byte")
+    // Photos links a new item to the files of an old one if their pictures are the same file: seen in Photos, the motion came back in full
+    check(same[0].1.count > same[0].2.count && same[0].1.count < same[0].2.count + 100, "… and the original ends with a few neutral bytes, so that Photos doesn't bring the motion back")
+    for (name, type) in [("mark.heic", "public.heic"), ("mark.jpg", "public.jpeg"), ("mark.png", "public.png"), ("mark.tiff", "public.tiff")] {
+        let f = D.appendingPathComponent(name), dm = CGImageDestinationCreateWithURL(f as CFURL, type as CFString, 1, nil)!
+        CGImageDestinationAddImage(dm, TestMedia.frame(7), p0.filter { $0.key != kCGImageDestinationMetadata && $0.key != kCGImageDestinationMergeMetadata } as CFDictionary); CGImageDestinationFinalize(dm)
+        let before = Compressor.imageMetadata(f), im = Compressor.thumbnail(f)!, d0 = try Data(contentsOf: f)
+        try Compressor.makeDistinct(f)
+        let d1 = try Data(contentsOf: f)
+        check(d1 != d0 && d1.starts(with: d0) && Compressor.imageMetadata(f) == before && !before.isEmpty && Compressor.thumbnail(f).map { Compressor.similarity(im, $0) > 99.99 } == true, "… nothing changes in the picture or its information (\(name.suffix(4)))")
+    }
+    let depth = D.appendingPathComponent("depth.heic"); try FileManager.default.copyItem(at: src, to: depth); try Compressor.makeDistinct(depth)
+    check(Compressor.extras(depth) == Compressor.extras(src) && (try? Compressor.verify(photo: depth, original: src, maxSide: 0)) != nil, "… nor in the depth of a portrait")
     for p in still { try? FileManager.default.removeItem(at: p.file) }
     let lighter = try await CompressionJob.editedParts(source, CompressionSetting(quality: 60, maxSide: 0, removesMotion: true), "test")
     check(number(lighter[0].file) == 45 && number(lighter[1].file) == 20 && isClose(lighter[1].file, to: shown), "… compressed: each picture stays in its place")

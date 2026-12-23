@@ -592,3 +592,4 @@
 "Back in To Sort: %@" = "De nouveau à trier : %@";
 "Waiting in Review: %@" = "En attente dans la revue : %@";
 "Favorites updated: %@" = "Favoris mis à jour : %@";
+"%@: original kept, because Photos brought back what was to go." = "%@ : original gardé, car Photos a remis ce qui devait partir.";

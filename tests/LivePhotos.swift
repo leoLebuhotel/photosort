@@ -35,14 +35,16 @@ enum TestMedia {
     static let lensID = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
 
     /// The picture of a Live Photo, or a plain one: 4032 × 3024, with a date, a place and a camera.
-    static func still(_ f: URL, _ n: Int, id: String? = nil, _ w: Int = 4032, _ h: Int = 3024) {
+    static func still(_ f: URL, _ n: Int, id: String? = nil) { still(f, image: frame(n, 4032, 3024), id: id) }
+
+    static func still(_ f: URL, image: CGImage, id: String? = nil) {
         let d = CGImageDestinationCreateWithURL(f as CFURL, "public.heic" as CFString, 1, nil)!
         var p: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95,
                                   kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2025:05:10 01:58:21", kCGImagePropertyExifOffsetTimeOriginal: "+02:00"],
                                   kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.85, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 2.35, kCGImagePropertyGPSLongitudeRef: "E"],
                                   kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Test", kCGImagePropertyTIFFModel: "One"]]
         if let id { p[kCGImagePropertyMakerAppleDictionary] = ["17": id] }
-        CGImageDestinationAddImage(d, frame(n, w, h), p as CFDictionary)
+        CGImageDestinationAddImage(d, image, p as CFDictionary)
         CGImageDestinationFinalize(d)
     }
 

@@ -20,6 +20,13 @@ struct PreparedItem: Identifiable, Codable {
     var editParts: [Compressor.FilePart]? = nil
     /// The edit took its picture from the motion that is removed (another key photo): that picture stays, but it can't be changed anymore.
     var isFrozen: Bool? = nil
+    /// What the new item must hold in Photos: kind of file (PHAssetResourceType) and size.
+    var partSizes: [Int: Int64] {
+        var l = [(video ? PHAssetResourceType.video : .photo).rawValue: CompressionJob.bytes(file)]
+        if let motion { l[PHAssetResourceType.pairedVideo.rawValue] = CompressionJob.bytes(motion) }
+        for p in editParts ?? [] { l[p.kind] = CompressionJob.bytes(p.file) }
+        return l
+    }
     var files: [URL] { [file] + (motion.map { [$0] } ?? []) + (editParts ?? []).map(\.file) }
 }
 
@@ -193,6 +200,7 @@ final class CompressionJob {
             try? FileManager.default.removeItem(at: f)
             try FileManager.default.copyItem(at: s.mainFile, to: f)
             do {
+                if a.mediaType == .image { try Compressor.makeDistinct(f) }
                 let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f, trim: r.trim, isStopped: isStopped)
                 return try finishedItem(f, motion, baseName + "." + ext.uppercased())
             } catch { try? FileManager.default.removeItem(at: f); throw error }
@@ -225,7 +233,7 @@ final class CompressionJob {
         return PreparedItem(id: a.localIdentifier, file: mainFile.file, motion: nil, name: mainFile.name, video: false, before: sizes.total, after: after, signature: sizes.signature, setting: r, editParts: l)
     }
 
-    /// The files of the new item, from those of the original. Without compression every file is copied as is; only the motion is missing, if it is being removed.
+    /// The files of the new item, from those of the original. Without compression every picture is copied as is; only the motion is missing, if it is being removed.
     nonisolated static func editedParts(_ source: [Compressor.FilePart], _ r: CompressionSetting, _ uuid: String, isStopped: @escaping @Sendable () -> Bool = { false }) async throws -> [Compressor.FilePart] {
         let photo = PHAssetResourceType.photo.rawValue, editedPhoto = PHAssetResourceType.fullSizePhoto.rawValue
         var l: [Compressor.FilePart] = []
@@ -248,6 +256,7 @@ final class CompressionJob {
                 try? FileManager.default.removeItem(at: q.file)
                 try FileManager.default.copyItem(at: p.file, to: q.file)
                 l.append(q)
+                if p.kind == photo { try Compressor.makeDistinct(q.file) }
             }
             return l
         } catch {
@@ -337,16 +346,21 @@ extension Library {
             for (_, (c, ids)) in albums { PHAssetCollectionChangeRequest(for: c)?.addAssets(ids.compactMap { placeholders[$0] } as NSArray) }
         }
 
-        // reading back: did everything that had to follow do so? Photos sometimes needs a moment to save it all.
-        var missingByID: [String: [String]] = [:], newAssets: [String: PHAsset] = [:]
-        for attempt in 0..<5 {
+        // reading back: did everything that had to follow do so, and nothing else? Photos sometimes needs a moment to save it all,
+        // and a few seconds to notice that it already has the same picture: the last look comes after that
+        var missingByID: [String: [String]] = [:], newAssets: [String: PHAsset] = [:], restored: Set<String> = []
+        let settled = Date().addingTimeInterval(7)
+        for attempt in 0..<9 {
             if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
-            newAssets = [:]
+            newAssets = [:]; restored = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(newIDs.values), options: nil).enumerateObjects { a, _, _ in newAssets[a.localIdentifier] = a }
             let n = newAssets
             let readBackByID = await Task.detached { n.mapValues { (PhotosMetadata.text($0), Set(PHAssetResource.assetResources(for: $0).map(\.type.rawValue))) } }.value
             var different: Set<String> = []           // Photos shows something else than the file that was checked
-            for p in readyItems { if let x = newIDs[p.id].flatMap({ n[$0] }), await !Self.shows(p, x) { different.insert(p.id) } }
+            for p in readyItems {
+                guard let x = newIDs[p.id].flatMap({ n[$0] }) else { continue }
+                if await !Self.shows(p, x) { different.insert(p.id) } else if !Self.holdsOnly(p.partSizes, FileSizes(x).signature) { restored.insert(p.id) }
+            }
             missingByID = [:]
             for (k, (p, a)) in zip(readyItems, originals).enumerated() {
                 let m: [String]
@@ -356,12 +370,13 @@ extension Library {
                 } else { m = [String(localized: "the new version")] }
                 if !m.isEmpty { missingByID[p.id] = m }
             }
-            if missingByID.isEmpty { break }
+            if missingByID.isEmpty && restored.isEmpty && Date() >= settled { break }
         }
 
         // macOS asks only once: for the originals that were properly replaced, and for the incomplete new versions
-        let verified = zip(readyItems, originals).filter { missingByID[$0.0.id] == nil }
-        let incomplete = readyItems.filter { missingByID[$0.id] != nil }.compactMap { newIDs[$0.id].flatMap { newAssets[$0] } }
+        let isWrong = { (id: String) in missingByID[id] != nil || restored.contains(id) }
+        let verified = zip(readyItems, originals).filter { !isWrong($0.0.id) }
+        let incomplete = readyItems.filter { isWrong($0.id) }.compactMap { newIDs[$0.id].flatMap { newAssets[$0] } }
         do {
             let leaving = verified.map(\.1) + incomplete
             if !leaving.isEmpty { try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(leaving as NSArray) } }
@@ -377,7 +392,10 @@ extension Library {
             throw error
         }
 
-        for p in readyItems { if let m = missingByID[p.id] { r.problems.append(String(localized: "\(p.name): original kept, because the new version was missing: \(m.joined(separator: ", ")).")) } }
+        for p in readyItems {
+            if let m = missingByID[p.id] { r.problems.append(String(localized: "\(p.name): original kept, because the new version was missing: \(m.joined(separator: ", ")).")) }
+            else if restored.contains(p.id) { r.problems.append(String(localized: "\(p.name): original kept, because Photos brought back what was to go.")) }
+        }
         for (p, _) in verified {
             guard let nid = newIDs[p.id] else { continue }
             r.saved += p.before - p.after
@@ -388,6 +406,14 @@ extension Library {
         }
         await reloadNow()
         return r
+    }
+
+    /// Does the new item hold these files and no other? The motion that was removed or cut, or the RAW, must not have come back.
+    /// `signature`: the files in Photos ("kind:bytes"). The adjustments aren't weighed: Photos may write them again in its own way.
+    nonisolated static func holdsOnly(_ files: [Int: Int64], _ signature: String) -> Bool {
+        let inPhotos = signature.split(separator: "|").map { $0.split(separator: ":").compactMap { Int64($0) } }.filter { $0.count == 2 }
+        let weighed = Set([PHAssetResourceType.photo, .video, .alternatePhoto, .fullSizePhoto, .fullSizeVideo, .pairedVideo, .fullSizePairedVideo, .adjustmentBasePairedVideo].map { Int64($0.rawValue) })
+        return inPhotos.filter { weighed.contains($0[0]) }.allSatisfy { files[Int($0[0])] == $0[1] }
     }
 
     /// Is the picture shown by the new item `n` exactly the one that was prepared and checked? The file is read back from Photos; for a video, its size is enough.

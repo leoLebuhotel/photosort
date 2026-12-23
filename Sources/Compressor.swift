@@ -124,7 +124,8 @@ enum Compressor {
 
     /// The same, for an item in Photos. Only its adjustments are downloaded: a few hundred bytes.
     static func drawsFromMotion(_ a: PHAsset) async throws -> Bool {
-        guard !(a is DemoAsset), a.hasAdjustments, a.mediaSubtypes.contains(.photoLive), let r = PHAssetResource.assetResources(for: a).first(where: { $0.type == .adjustmentData }) else { return false }
+        // the files, not what Photos calls it: a photo can still hold a motion that is no longer shown
+        guard !(a is DemoAsset), a.hasAdjustments, case let l = PHAssetResource.assetResources(for: a), l.contains(where: { $0.type == .pairedVideo }), let r = l.first(where: { $0.type == .adjustmentData }) else { return false }
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString).plist")
         defer { try? FileManager.default.removeItem(at: f) }
         try await write(r, f) { _ in }
@@ -217,7 +218,21 @@ enum Compressor {
         let f = folder.appendingPathComponent("\(a.localIdentifier.prefix(36))-\(g.rawValue).\(ext.isEmpty ? (g == .raw ? "dng" : "jpg") : ext)")
         try? FileManager.default.removeItem(at: f)
         try await write(r, f, onProgress: onProgress)
+        try makeDistinct(f)
         return (f, r.originalFilename)
+    }
+
+    /// A few seconds after an item is added, Photos compares its picture with those it already has. If the file is the same to the byte, it links
+    /// the new item to the files of the original: the motion that was removed or trimmed, or the RAW that was let go, comes back.
+    /// A few neutral bytes at the very end are enough to avoid that; the picture, its information and its depth don't move.
+    static func makeDistinct(_ f: URL) throws {
+        let h = try FileHandle(forUpdating: f)
+        defer { try? h.close() }
+        let start = try h.read(upToCount: 12) ?? Data(), mark = Data("PhotoSort-\(UUID().uuidString)".utf8)
+        try h.seekToEnd()
+        // HEIC and the like: a box that says it is empty. The other formats end where they say they end: what follows isn't read.
+        if start.count == 12, start.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) { try h.write(contentsOf: withUnsafeBytes(of: UInt32(8 + mark.count).bigEndian) { Data($0) } + Data("free".utf8)) }
+        try h.write(contentsOf: mark)
     }
 
     // MARK: - Original files (downloaded from iCloud if needed)
