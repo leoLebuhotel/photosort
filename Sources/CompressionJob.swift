@@ -2,6 +2,7 @@
 // one by one in the background (sorting can go on), then offers to replace the originals all at once.
 // Finished work is kept on disk. An item edited in the meantime, or whose setting changed, is done again:
 // a version prepared before the edit never takes its place.
+import AVFoundation
 import Photos
 import SwiftUI
 
@@ -160,13 +161,14 @@ final class CompressionJob {
         }
         // room to download the original and write the result, with 3 GB left for the Mac
         guard availableSpace() > 3_000_000_000 + 2 * sizes.total else { throw CompressionError.message(String(localized: "Not enough free space on this Mac.")) }
-        if r.trim != nil && !Compressor.canTrim(a, sizes) { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
+        if r.trim != nil && !Compressor.canTrim(a) { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
+        if r.keyTime != nil && !Compressor.canChooseKeyPhoto(a, sizes) { throw CompressionError.message(String(localized: "Its key photo can't be changed here, so it was left untouched.")) }
         if a.mediaSubtypes.contains(.videoCinematic) && !r.isUntouched { throw CompressionError.message(String(localized: "Cinematic video: its focus could no longer be changed, so it was left untouched.")) }
         var isFrozen: Bool?
         func finishedItem(_ f: URL, _ motion: URL?, _ name: String) throws -> PreparedItem {
             let after = bytes(f) + (motion.map(bytes) ?? 0)
-            // a trim is worth it even if it only frees a little
-            guard after > 0, after < (r.trim == nil ? sizes.total - sizes.total / 20 : sizes.total) else {
+            // a trim is worth it even if it only frees a little, and another key photo whatever it weighs
+            guard after > 0, r.keyTime != nil || after < (r.trim == nil ? sizes.total - sizes.total / 20 : sizes.total) else {
                 try? FileManager.default.removeItem(at: f)
                 if let motion { try? FileManager.default.removeItem(at: motion) }
                 throw CompressionError.message(String(localized: "Already small: it would barely shrink."))
@@ -186,6 +188,10 @@ final class CompressionJob {
         defer { Compressor.cleanUp(s) }
         if isStopped() { throw CancellationError() }
         let baseName = (name as NSString).deletingPathExtension, ext = s.mainFile.pathExtension
+        if let t = r.keyTime {
+            let (f, motion) = try await newKeyPhoto(s, at: t, keepsMotion: r.removesMotion != true, uuid, date: a.creationDate)
+            return try finishedItem(f, motion, baseName + ".HEIC")
+        }
         if a.mediaType == .video, r.trim != nil || !r.isUntouched {
             let f = Compressor.folder.appendingPathComponent("\(uuid).mov"), report: @Sendable (Double) -> Void = { onProgress(0.3 + 0.7 * $0) }
             do {
@@ -201,7 +207,7 @@ final class CompressionJob {
             try FileManager.default.copyItem(at: s.mainFile, to: f)
             do {
                 if a.mediaType == .image { try Compressor.makeDistinct(f) }
-                let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f, trim: r.trim, isStopped: isStopped)
+                let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f)
                 return try finishedItem(f, motion, baseName + "." + ext.uppercased())
             } catch { try? FileManager.default.removeItem(at: f); throw error }
         }
@@ -212,7 +218,7 @@ final class CompressionJob {
             }.value
             try Compressor.verify(photo: f, original: s.mainFile, maxSide: r.maxSide, accepted: r.dropsStyle == true ? ["style"] : [])
             onProgress(0.9)
-            let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f, trim: r.trim, isStopped: isStopped)
+            let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f)
             return try finishedItem(f, motion, baseName + ".HEIC")
         } catch { try? FileManager.default.removeItem(at: f); throw error }
     }
@@ -265,16 +271,22 @@ final class CompressionJob {
         }
     }
 
-    /// The motion that goes with this picture: copied as is, or only the part that is kept.
-    nonisolated static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL, trim: Trim? = nil, isStopped: @escaping @Sendable () -> Bool = { false }) async throws -> URL? {
+    /// The motion that goes with this picture, copied as is. `stillTime`: the picture is now the frame shown at that moment.
+    nonisolated static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL, stillTime: Double? = nil) async throws -> URL? {
         guard let v = s.motion else { return nil }
         guard let i = Compressor.liveIdentifier(s.mainFile), i == Compressor.liveIdentifier(photo) else {
             throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched."))
         }
         let u = Compressor.folder.appendingPathComponent("\(uuid)-live.mov")
         try? FileManager.default.removeItem(at: u)
-        guard let trim else { try FileManager.default.copyItem(at: v, to: u); return u }
-        do { try await Compressor.trimVideo(v, trim, output: u, isStopped: isStopped) } catch { try? FileManager.default.removeItem(at: u); throw error }
+        try FileManager.default.copyItem(at: v, to: u)
+        guard let stillTime else { return u }
+        do {
+            try MovieDates.setStillTime(stillTime, in: u)
+            // the same video, still linked to the picture
+            let a = AVURLAsset(url: v), b = AVURLAsset(url: u), (x, y) = await (FrameTable.read(a), FrameTable.read(b))
+            guard let x, let y, x.times == y.times, x.fileBytes == y.fileBytes, try await Compressor.contentIdentifier(b) == i else { throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched.")) }
+        } catch { try? FileManager.default.removeItem(at: u); throw error }
         return u
     }
 
@@ -437,7 +449,7 @@ extension Library {
         PHAssetCollection.fetchAssetCollectionsContaining(n, with: .album, options: nil).enumerateObjects { c, _, _ in if c.assetCollectionSubtype != .albumCloudShared { albumCount += 1 } }
         if albumCount < albums { s.append(String(localized: "albums")) }
         if p.motion != nil || (p.editParts ?? []).contains(where: { $0.kind == PHAssetResourceType.pairedVideo.rawValue }), !n.mediaSubtypes.contains(.photoLive) { s.append(String(localized: "Live Photo motion")) }
-        if a.mediaSubtypes.contains(.photoDepthEffect), !n.mediaSubtypes.contains(.photoDepthEffect) { s.append(String(localized: "Portrait")) }
+        if a.mediaSubtypes.contains(.photoDepthEffect), p.setting.keyTime == nil, !n.mediaSubtypes.contains(.photoDepthEffect) { s.append(String(localized: "Portrait")) }
         if let r = p.editParts, !n.hasAdjustments || !Set(r.map(\.kind)).isSubset(of: files) { s.append(String(localized: "edits")) }
         if let t = text, !t.isEmpty, let u = readBack, t.description != u.description || !Set(t.keywords).isSubset(of: u.keywords) { s.append(String(localized: "caption or keywords")) }
         return s

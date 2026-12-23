@@ -37,12 +37,12 @@ struct PhotoSortApp: App {
 
 /// What can be done with the photo on screen: with the keyboard, the mouse or the menus.
 enum Action: String, CaseIterable, Identifiable {
-    case delete, keep, compress, raw, jpeg, favorite, album, zoom, compare, similar, info, live, playPause, sound, grid
+    case delete, keep, compress, raw, jpeg, favorite, album, zoom, compare, similar, info, live, playPause, sound, grid, keyPhoto
     var id: String { rawValue }
 
     /// Those whose key can be changed in the settings (the arrows don't change).
-    /// The grid comes last: if someone already uses G for something else, their key keeps its action.
-    static let customizable: [Action] = [.raw, .jpeg, .favorite, .album, .zoom, .compare, .similar, .info, .live, .sound, .grid]
+    /// The newest ones come last: if someone already uses G or K for something else, their key keeps its action.
+    static let customizable: [Action] = [.raw, .jpeg, .favorite, .album, .zoom, .compare, .similar, .info, .live, .sound, .grid, .keyPhoto]
 
     var title: String {
         switch self {
@@ -61,6 +61,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .playPause: return String(localized: "Play or Pause")
         case .sound: return String(localized: "Sound")
         case .grid: return String(localized: "Similar Photos: Grid or One by One")
+        case .keyPhoto: return String(localized: "Choose the Live Photo's Key Photo")
         }
     }
 
@@ -77,6 +78,7 @@ enum Action: String, CaseIterable, Identifiable {
         case .live: return "l"
         case .sound: return "m"
         case .grid: return "g"
+        case .keyPhoto: return "k"
         default: return ""
         }
     }
@@ -142,6 +144,7 @@ struct AppMenus: Commands {
             action(.raw, "r")
             action(.jpeg, "j")
             action(.live, "l", [.command, .shift])
+            action(.keyPhoto, "k", [.command, .shift])
             Divider()
             action(.favorite, "l")
             action(.album, "a", [.command, .shift])

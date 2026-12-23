@@ -63,6 +63,9 @@ enum Format {
 
     static func yearsAgo(_ count: Int) -> String { count == 1 ? String(localized: "1 year ago") : String(localized: "\(count) years ago") }
 
+    /// Width and height, without separators in the numbers.
+    static func pixels(_ w: Int, _ h: Int) -> String { "\(w) × \(h)" }
+
     static func number(_ n: Int) -> String { n.formatted(.number.locale(locale)) }
 
     static func n(_ n: Int, _ m: Noun) -> String {

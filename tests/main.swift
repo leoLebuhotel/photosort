@@ -236,15 +236,15 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     title("Trimming: the choice")
     let part = Trim(start: 2, end: 5, share: 0.25), cutOnly = CompressionSetting.trimmed(part), cutAndSmaller = light.with(trim: part)
     check(Storage.fromJSON(CompressionSetting.self, #"{"quality":70,"maxSide":1920,"removesMotion":true}"#) == CompressionSetting(quality: 70, maxSide: 1920, removesMotion: true) && Storage.fromJSON(CompressionSetting.self, Storage.json(cutAndSmaller)) == cutAndSmaller, "a setting saved before trimming existed can still be read, and a new one is read back the same")
-    check(cutOnly.isOnlyTrimmed && !cutAndSmaller.isOnlyTrimmed && cutAndSmaller.with(removesMotion: true).trim == nil && CompressionSetting.still.with(trim: part).trim == nil && CompressionSetting.only(.raw).with(trim: part).trim == nil, "without motion there is nothing to trim")
+    check(cutOnly.isOnlyTrimmed && !cutAndSmaller.isOnlyTrimmed && cutAndSmaller.with(trim: nil) == light, "only trimmed, or trimmed and compressed")
     let film = movies[0], fs = freshLib.sizes(film), whole = Compressor.estimate(film, light, fs)
     check(Compressor.estimate(film, cutOnly, fs) == Int64(Double(fs.total - fs.hiddenOriginal) * 0.25), "the size follows the part that is kept")
     let both = Compressor.estimate(film, light.with(trim: Trim(start: 0, end: film.duration / 2, share: 0.5)), fs)
     check(abs(Double(both) / Double(whole) - 0.5) < 0.02 && Compressor.estimate(film, cutAndSmaller, fs) <= Compressor.estimate(film, cutOnly, fs), "… with a compression too, and never more than without it")
     let livePhoto = freshLib.allIDs.compactMap { freshLib.asset($0) }.first { freshLib.sizes($0).live > 0 && freshLib.sizes($0).raw == 0 && !$0.hasAdjustments && $0.mediaSubtypes.contains(.photoLive) }!, ls = freshLib.sizes(livePhoto)
-    check(Compressor.estimate(livePhoto, cutOnly, ls) == ls.total - ls.live + ls.live / 4 && Compressor.canTrim(livePhoto, ls) && Compressor.canTrim(film, fs), "a Live Photo: only its motion gets lighter")
+    check(!Compressor.canTrim(livePhoto) && Compressor.canTrim(film), "only videos can be trimmed, not Live Photos")
     let special = [PHAssetMediaSubtype.videoHighFrameRate, .videoCinematic, .spatialMedia].map { DemoAsset.make(1, seed: 3, variant: 0, date: t0, video: true, portrait: false, subtypes: $0, favorite: false, sizes: fs) }
-    check(special.allSatisfy { !Compressor.canTrim($0, fs) }, "slo-mo, cinematic and spatial videos can't be trimmed")
+    check(special.allSatisfy { !Compressor.canTrim($0) }, "slo-mo, cinematic and spatial videos can't be trimmed")
     check(Compressor.losses(film, cutOnly, fs).contains { $0.contains(Format.duration(film.duration)) } && !Compressor.losses(film, light, fs).contains { $0.contains(Format.duration(film.duration)) }, "what is cut is said before confirming")
     freshLib.decide(film.localIdentifier, Decision(choice: .compress, setting: cutOnly))
     check(freshLib.pending.gain == freshLib.size(film) - Compressor.estimate(film, cutOnly, fs) && freshLib.toCompress.map(\.id) == [film.id], "it waits in Review with what it frees")
@@ -257,9 +257,7 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check(lt.decisions(present: four)["a"]?.setting == cutOnly && lt.decisions(present: four)["b"]?.choice == .keep, "trimmed then kept: only what was cut goes away")
     lt.mark("a", .compress, setting: CompressionSetting(quality: 70, maxSide: 0, trim: part))
     check(lt.decisions(present: four)["a"]?.setting == CompressionSetting(quality: 70, maxSide: 0, trim: part), "… compressed: both")
-    lt.toggleStill("a")
-    check(lt.decisions(present: four)["a"]?.setting == CompressionSetting(quality: 70, maxSide: 0, removesMotion: true), "… and without its motion, no cut is left")
-    lt.undo(); lt.mark("a", .delete)
+    lt.mark("a", .delete)
     check(lt.decisions(present: four)["a"]?.choice == .delete && lt.decisions(present: four)["a"]?.setting == nil, "… deleted: deleted")
     let loop = VideoPlayback()
     loop.load(movieA, viewID: va, trim: part); loop.receive(emptyMovie(), k1, duration: 9)
@@ -273,6 +271,24 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     loop.load(movieB, viewID: va)
     check(loop.trim == nil && !loop.isScrubbing, "the next video is whole")
     loop.close()
+
+    title("Another key photo: the choice")
+    let newKey = CompressionSetting.key(1.25, still: false), newStill = CompressionSetting.key(1.25, still: true)
+    check(Storage.fromJSON(CompressionSetting.self, Storage.json(newStill)) == newStill && Storage.fromJSON(CompressionSetting.self, #"{"quality":100,"maxSide":0,"untouched":true}"#)?.keyTime == nil, "read back the same, and absent from an older setting")
+    check(CompressionSetting.kept(still: true, trim: nil, keyTime: 1.25) == newStill && CompressionSetting.kept(still: true, trim: nil, keyTime: nil) == .still && CompressionSetting.kept(still: false, trim: part, keyTime: nil) == cutOnly && CompressionSetting.kept(still: false, trim: nil, keyTime: nil) == nil, "kept: with another picture, without its motion, trimmed, or as it is")
+    check(Compressor.estimate(livePhoto, newKey, ls) - Compressor.estimate(livePhoto, newStill, ls) == ls.live && Compressor.estimate(livePhoto, newStill, ls) <= Compressor.keyPhotoBytes, "the size counts the motion only if it stays")
+    check(Compressor.losses(livePhoto, newKey, ls).contains { $0.contains(Format.pixels(livePhoto.pixelWidth, livePhoto.pixelHeight)) } && Compressor.losses(livePhoto, newStill, ls).count == Compressor.losses(livePhoto, newKey, ls).count + 1, "the original picture that goes away is said before confirming, and so is the motion")
+    let demoPhotos = freshLib.allIDs.compactMap { freshLib.asset($0) }
+    check(Compressor.canChooseKeyPhoto(livePhoto, ls) && !Compressor.canChooseKeyPhoto(film, fs) && demoPhotos.allSatisfy { !Compressor.canChooseKeyPhoto($0, freshLib.sizes($0)) || ($0.mediaSubtypes.contains(.photoLive) && !$0.hasAdjustments && freshLib.sizes($0).raw == 0) }, "only for a Live Photo that wasn't edited, without a RAW")
+    var lk = SimilarDraft(mainID: "a", ids: ["b", "c"], previous: ["c": Decision(choice: .compress, setting: newStill)], keyTimes: ["a": 1.25])
+    check(lk.choice("c") == .keep && lk.keyTimes["c"] == 1.25 && lk.stills == ["c"] && lk.decisions(present: four)["c"] == nil, "in a group, already chosen: shown as kept, not written again")
+    check(lk.decisions(present: four)["a"]?.setting == newKey && lk.decisions(present: four)["b"]?.choice == .keep, "chosen then kept: the picture changes, the motion stays")
+    lk.toggleStill("a")
+    check(lk.decisions(present: four)["a"]?.setting == newStill, "… then its motion removed: the chosen picture alone")
+    lk.mark("a", .delete); lk.undo(); lk.undo()
+    check(lk.decisions(present: four)["a"]?.setting == newKey, "… and undo goes back one step at a time")
+    lk.keyTimes["a"] = nil
+    check(lk.decisions(present: four)["a"]?.setting == nil && lk.decisions(present: four)["a"]?.choice == .keep, "back to the original picture: nothing changes")
 
     title("L key")
     let ap = LivePress()
@@ -657,8 +673,9 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check((try? await Compressor.verify(video: v2, original: truncated, images: 200, sound: false)) == nil, "missing frames: refused")
 }
 
-/// Trimming: exactly the part that was chosen, and nothing left of the rest.
+/// Trimming: exactly the part that was chosen, and nothing left of the rest. Then the frames of a Live Photo.
 @MainActor func checkTrims() async throws {
+    let livePhotoForStrip = DemoAsset.make(1, seed: 3, variant: 0, date: Date(), video: false, portrait: false, subtypes: .photoLive, favorite: false, sizes: FileSizes())
     title("Trimming a video")
     let v = D.appendingPathComponent("long.mov"), o = D.appendingPathComponent("cut.mov"), every = Array(0..<120), a = AVURLAsset(url: v)
     try await TestMedia.movie(v, frames: 120, spatial: true, timecode: 5000)
@@ -743,14 +760,15 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     length = try await AVURLAsset(url: o).load(.duration).seconds
     check(r.numbers == Array(6...15) && abs(length - 1.8) < 0.1, "… at its end too")
 
-    title("Trimming the motion of a Live Photo")
+    title("A video that says when a photo was taken")
     let id = "11111111-2222-3333-4444-555555555555", photo = D.appendingPathComponent("live.heic"), motion = D.appendingPathComponent("live.mov")
     TestMedia.still(photo, 45, id: id)
     try await TestMedia.movie(motion, frames: 90, id: id, stillFrame: 45, pcm: true)
     let s = Compressor.Sources(mainFile: photo, motion: motion, name: "IMG_1.HEIC", bytes: 1), mt = await FrameTable.read(AVURLAsset(url: motion))!
-    let short = try await CompressionJob.copyMotion(s, "test", with: photo, trim: mt.trim(from: 31.0 / 30, to: 2))!, n = AVURLAsset(url: short)
+    let short = D.appendingPathComponent("short.mov"), n = AVURLAsset(url: short)
+    try await Compressor.trimVideo(motion, mt.trim(from: 31.0 / 30, to: 2), output: short)
     let numbers = try await TestMedia.numbers(short, among: every), linked = try await Compressor.contentIdentifier(n)
-    check(numbers == Array(31..<60) && linked == id, "only the chosen part, still linked to the picture")
+    check(numbers == Array(31..<60) && linked == id, "only the chosen part, with its identifier")
     let moment = await Trim.stillTime(n)
     check(moment.map { abs($0 - 14.0 / 30) < 0.002 } == true, "the moment of the picture follows")
     left = try await Trim.hidden(n)
@@ -768,8 +786,46 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check(strip.place(hook + 0.03, isStart: true, other: 3, duration: 3, reach: 0.05) == hook && strip.place(hook + 0.08, isStart: true, other: 3, duration: 3, reach: 0.05) == hook + 0.08, "they catch on the frames that can be copied as they are, when close enough")
     check(strip.trim(from: 0, to: 3, of: 3) == nil && strip.place(0.02, isStart: true, other: 3, duration: 3, reach: 0.05) == 0, "both ends put back: nothing is trimmed anymore")
     var refusal = ""
-    do { _ = try await CompressionJob.copyMotion(s, "test", with: photo, trim: mt.trim(from: 0, to: 1)) } catch { refusal = error.localizedDescription }
-    check(refusal.contains("moment the photo was taken") && !FileManager.default.fileExists(atPath: short.path), "a cut that leaves out the moment of the picture is refused, with the reason")
+    do { try await Compressor.trimVideo(motion, mt.trim(from: 0, to: 1), output: short) } catch { refusal = error.localizedDescription }
+    check(refusal.contains("moment the photo was taken"), "a cut that leaves out the moment of the picture is refused, with the reason")
+
+    title("Another key photo")
+    let chosen = strip.keyTime(at: 20.5 / 30, of: 3, reach: 0.01)
+    check(chosen.map { abs($0 - 20.0 / 30) < 0.001 } == true && strip.keyTime(at: 1.505, of: 3, reach: 0) == nil && strip.keyTime(at: 1.45, of: 3, reach: 0.06) == nil, "the strip gives the frame under the pointer, and the original picture at its own moment")
+    check(strip.keyTime(at: -1, of: 3, reach: 0) == 0 && strip.keyTime(at: 9, of: 3, reach: 0).map { abs($0 - 89.0 / 30) < 0.001 } == true, "… up to the first and the last one")
+    let (made, moved) = try await CompressionJob.newKeyPhoto(s, at: chosen!, keepsMotion: true, "test", date: nil), copy = AVURLAsset(url: moved!)
+    let picture = Compressor.thumbnail(made)!, seen = TestMedia.recognize(picture, among: [0, 19, 20, 21, 44, 45, 46])
+    print(String(format: "       (frame %d: %.1f, the next best: %.1f)", seen.n, seen.score, seen.next))
+    check(seen.n == 20 && seen.score > 90 && picture.width == 1440 && picture.height == 1080, "the chosen frame, exactly, at the full size of the video")
+    let was = Compressor.imageMetadata(photo), isNow = Compressor.imageMetadata(made)
+    check(["Exif.DateTimeOriginal", "Exif.OffsetTimeOriginal", "GPS.Latitude", "GPS.Longitude", "TIFF.Make", "TIFF.Model", "Apple.17"].allSatisfy { was[$0] != nil && was[$0] == isNow[$0] }, "date, place and camera are still there")
+    let movedTo = await Trim.stillTime(copy), movedID = try await Compressor.contentIdentifier(copy), framesBefore = try await TestMedia.rawFrames(motion), framesAfter = try await TestMedia.rawFrames(moved!)
+    check(movedTo.map { abs($0 - chosen!) < 0.002 } == true && movedID == id && framesAfter == framesBefore, "the motion says its picture is that frame; its own frames haven't changed")
+    let pair = await withCheckedContinuation { (c: CheckedContinuation<PHLivePhoto?, Never>) in
+        PHLivePhoto.request(withResourceFileURLs: [made, moved!], placeholderImage: nil, targetSize: .zero, contentMode: .aspectFit) { p, info in
+            if (info[PHLivePhotoInfoIsDegradedKey] as? Bool) != true { c.resume(returning: p) }
+        }
+    }
+    check(pair.map { $0.size == CGSize(width: 1440, height: 1080) } == true, "macOS accepts the two as a Live Photo")
+    let alone = try await CompressionJob.newKeyPhoto(s, at: 0, keepsMotion: false, "test", date: nil)
+    check(alone.motion == nil && Compressor.thumbnail(alone.photo).map { TestMedia.recognize($0, among: [0, 1, 45]).n } == 0, "without the motion: the picture alone, even from the very first frame")
+    // a photo held upright: the camera writes it lying down, with a note to turn it
+    let tall = D.appendingPathComponent("tall.heic"), dt = CGImageDestinationCreateWithURL(tall as CFURL, "public.heic" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dt, TestMedia.frame(45, 4032, 3024), [kCGImagePropertyOrientation: 6, kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2025:05:10 01:58:21"], kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "One", kCGImagePropertyTIFFOrientation: 6]] as CFDictionary); CGImageDestinationFinalize(dt)
+    let upright = TestMedia.frame(7, 1080, 1440)
+    try Compressor.writeKeyPhoto(upright, original: tall, output: made, date: nil)
+    check(Compressor.thumbnail(made).map { $0.width == 1080 && Compressor.similarity(upright, $0) > 90 } == true && Compressor.imageMetadata(made)["TIFF.Orientation"].map { $0 == "1" } ?? true, "a photo held upright stays upright, turned only once")
+    for f in [made, moved!] { try? FileManager.default.removeItem(at: f) }
+    // the class behind the strip: reads the motion, shows the frame, cleans up
+    let kp = KeyPicture()
+    await kp.load(livePhotoForStrip); kp.show(1)
+    for _ in 0..<100 where kp.image == nil { try await Task.sleep(for: .milliseconds(20)) }
+    let motionFile = kp.motion?.url
+    check(kp.image != nil && kp.assetID == livePhotoForStrip.localIdentifier && motionFile.map { FileManager.default.fileExists(atPath: $0.path) } == true, "the chosen frame is read from the motion")
+    kp.show(nil)
+    let isBack = kp.image == nil
+    kp.close()
+    check(isBack && kp.motion == nil && motionFile.map { !FileManager.default.fileExists(atPath: $0.path) } == true, "… and nothing is left behind")
 }
 
 Task { @MainActor in

@@ -281,16 +281,19 @@ struct ZoomablePhoto: View {
     let asset: PHAsset
     var sharedZoom: SharedZoom?
     var start: CGPoint?
+    /// Shown instead of its own picture: another key photo, not saved yet.
+    var picture: CGImage?
     @State private var image: CGImage?
     @State private var progress: Double?
 
     var body: some View {
         ZStack {
-            if let image { ZoomImageView(image: image, sharedZoom: sharedZoom, start: start) } else { PhotoView(asset: asset) }
+            if let image = picture ?? image { ZoomImageView(image: image, sharedZoom: sharedZoom, start: start) } else { PhotoView(asset: asset) }
             if let progress, progress < 1 { ICloudProgress(progress: progress) }
         }
         .task(id: asset.localIdentifier) {
             image = nil
+            if picture != nil { return }
             let im = await Images.fullSize(asset) { p in DispatchQueue.main.async { progress = p } }
             progress = nil
             if !Task.isCancelled { image = im }

@@ -1,4 +1,4 @@
-// Trimming a video, or the motion of a Live Photo: which frames stay, whether they can be copied as they are, and what they weigh.
+// Trimming a video: which frames stay, whether they can be copied as they are, and what they weigh.
 // A trim is final: only the frames that stay are written to the new file. The usual "passthrough" export is not used, because it keeps
 // everything since the previous complete frame, hidden behind the start.
 import AVFoundation
@@ -80,6 +80,9 @@ struct FrameTable {
 
     /// The frame on screen at this moment.
     private func index(at t: Double) -> Int { max(0, (times.partitioningIndex { $0.seconds > t + Self.tolerance }) - 1) }
+
+    /// The start of the frame on screen at this moment.
+    func frameTime(at t: Double) -> Double { times[index(at: t)].seconds }
 
     func cut(_ t: Trim) -> Cut {
         let i = index(at: t.start), j = max(i + 1, times.partitioningIndex { $0.seconds >= t.end - Self.tolerance }), next = j < times.count ? times[j] : range.end

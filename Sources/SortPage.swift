@@ -1,4 +1,4 @@
-// The sorting page: one photo at a time, in full. ← delete, → keep, ↓ compress, ↑ undo; RAW + JPEG: R or J to keep just one, → for both; Space or Z: zoom (video: pause).
+// The sorting page: one photo at a time, in full. ← delete, → keep, ↓ compress, ↑ undo; RAW + JPEG: R or J to keep just one, → for both; Space or Z: zoom (video: pause); Live Photo: L or K.
 // A choice counts right away, without waiting for the animation to end: it's possible to go as fast as one likes.
 import Photos
 import SwiftUI
@@ -42,12 +42,15 @@ struct SortPage: View {
     @State private var compression: PHAsset?
     @State private var album: PHAsset?
     @State private var hoversLive = false              // pointer on "LIVE": the motion plays, without sound
-    @State private var livePress = LivePress()             // L held down: it plays, with sound
+    @State private var livePress = LivePress()             // L, or the mouse button on the photo, held down: it plays, with sound
     @State private var stills: Set<String> = []         // Live Photos whose motion is removed, whatever the choice that follows
-    @State private var trims: [String: Trim] = [:]      // the part that is kept of a video, or of a Live Photo's motion, whatever the choice that follows
+    @State private var trims: [String: Trim] = [:]      // the part that is kept of a video, whatever the choice that follows
+    @State private var keyTimes: [String: Double] = [:] // Live Photos with another key photo: the frame that takes its place, in seconds
+    @State private var choosingKey: String?             // the strip with the frames of this one is open
+    @State private var keyPicture = KeyPicture()
+    @State private var keyStrip = StripContent()
     @State private var message: String?
     @State private var playback = VideoPlayback()
-    @State private var motion = VideoPlayback(waits: true)
     @State private var strip = StripContent()
     @State private var key = UUID()
     @State private var session = Session()
@@ -56,7 +59,7 @@ struct SortPage: View {
     private let threshold: CGFloat = 110
 
     /// A photo on its way out, while the next one is already there.
-    private struct LeavingItem: Identifiable { let id = UUID(); let asset: PHAsset; let direction: Choice }
+    private struct LeavingItem: Identifiable { let id = UUID(); let asset: PHAsset; let direction: Choice; let picture: CGImage? }
     private struct Session { var start = Date(); var deleted = 0, kept = 0, compressed = 0; var space: Int64 = 0; var n: Int { deleted + kept + compressed } }
 
     private var subtitle: String {
@@ -117,7 +120,7 @@ struct SortPage: View {
             if !isReady { prepare() }
             DispatchQueue.main.async { focus = true }
         }
-        .onDisappear { leaveDraft(); nav.disconnect(key); Images.stopPreloading(); playback.close(); motion.close() }
+        .onDisappear { leaveDraft(); nav.disconnect(key); Images.stopPreloading(); playback.close(); keyPicture.close() }
         .onChange(of: nav.filter) { if suggestion == nil { prepare() } }
         .onChange(of: library.l.allIDs.count) { mergeNew() }
         .onChange(of: library.undone.n) { returnTo(library.undone.ids) }
@@ -138,12 +141,12 @@ struct SortPage: View {
             if let compared {
                 CompareView(a: a, b: compared, title: compared.localIdentifier == draft?.mainID ? "Main Photo" : "The similar one", bottomInset: 176, choice: draft.map { l in { l.choice($0) } }) { self.compared = nil }
             } else if zoom && a.mediaType == .image {
-                ZoomablePhoto(asset: a, start: zoomStart)
+                ZoomablePhoto(asset: a, start: zoomStart, picture: newPicture(a))
             } else {
                 card(a)
             }
             ForEach(leaving) { p in
-                LeavingPhoto(asset: p.asset, direction: p.direction) { leaving.removeAll { $0.id == p.id } }.padding(margins(p.asset)).allowsHitTesting(false)
+                LeavingPhoto(asset: p.asset, picture: p.picture, direction: p.direction) { leaving.removeAll { $0.id == p.id } }.padding(margins(p.asset)).allowsHitTesting(false)
             }
         }
         .overlay(alignment: .bottom) { controls(a).padding(.bottom, 16).padding(.horizontal, 16) }
@@ -158,11 +161,10 @@ struct SortPage: View {
 
     private let margins = EdgeInsets(top: 50, leading: 24, bottom: 96, trailing: 24)       // room for the details above, and the buttons below
 
-    /// Room for the strip too, when there is one. A Live Photo keeps it with or without its motion: the photo doesn't move when L is pressed.
-    /// With similar photos under it too, there are two rows above the buttons.
+    /// Room for the strip too, when there is one. With similar photos under it too, there are two rows above the buttons.
     private func margins(_ a: PHAsset) -> EdgeInsets {
         var m = margins
-        if canTrim(a) { m.bottom = draft != nil || !similarPhotos(a).isEmpty ? 206 : 134 }
+        if canTrim(a) || isChoosingKey(a) { m.bottom = draft != nil || !similarPhotos(a).isEmpty ? 206 : 134 }
         return m
     }
 
@@ -172,10 +174,10 @@ struct SortPage: View {
             ZStack {
                 if a.mediaType == .video { VideoView(asset: a, playback: playback, trim: trim(a)) }
                 else {
-                    PhotoView(asset: a)
-                    let isWatched = hoversLive || livePress.isPlaying
-                    if canTrim(a) && !isStill(a) { MotionView(asset: a, playback: motion, isWatched: isWatched, sound: livePress.isPlaying, trim: trim(a)) }
-                    else if a.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: a, isPlaying: isWatched, sound: livePress.isPlaying).opacity(isWatched ? 1 : 0).allowsHitTesting(false) }
+                    let picture = newPicture(a)
+                    PhotoView(asset: a).opacity(picture == nil ? 1 : 0)
+                    if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
+                    if isLive(a) { LiveMotion(asset: a, isPlaying: hoversLive || livePress.isPlaying, sound: livePress.isPlaying) }
                 }
             }
             .frame(width: t.width, height: t.height)
@@ -188,13 +190,23 @@ struct SortPage: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2, coordinateSpace: .local) { p in zoomIn(CGPoint(x: p.x / max(1, t.width), y: p.y / max(1, t.height))) }
             .gesture(dragGesture)
+            .holdToPlay(livePress, isLive: isLive(a))
             .simultaneousGesture(MagnifyGesture().onEnded { if $0.magnification > 1.15 { zoomIn($0.startAnchor.point) } })
             .position(x: g.size.width / 2, y: g.size.height / 2)
         }
         .padding(margins(a))
         .background { TwoFingerSwipe { x, finished in twoFingerDrag(x, finished) } }
+        // the motion is only read when its frames are needed
+        .task(id: isChoosingKey(a) || keyTime(a) != nil) {
+            guard isChoosingKey(a) || keyTime(a) != nil else { return }
+            await keyPicture.load(a)
+            if keyPicture.assetID == a.localIdentifier { keyPicture.show(keyTime(a)) }
+        }
+        .onChange(of: keyTime(a)) { if keyPicture.assetID == a.localIdentifier { keyPicture.show(keyTime(a)) } }
         .id(a.localIdentifier)
     }
+
+    private func isLive(_ a: PHAsset) -> Bool { a.mediaSubtypes.contains(.photoLive) }
 
     /// The exact place of the photo: no black bars around a portrait.
     private func photoFrame(_ a: PHAsset, _ s: CGSize) -> CGSize {
@@ -204,9 +216,10 @@ struct SortPage: View {
 
     private func badges(_ a: PHAsset) -> some View {
         HStack(spacing: 6) {
-            if a.mediaSubtypes.contains(.photoLive) {
+            if isLive(a) {
                 Group { if isStill(a) { Label("Still Photo", systemImage: "livephoto.slash").foregroundStyle(.orange) } else { Label("LIVE", systemImage: "livephoto") } }
-                    .onHover { hoversLive = $0 }.help("Hold the pointer here to play the Live Photo, or hold L to hear it too")
+                    .onHover { hoversLive = $0 }.help("Hold the pointer here to play the Live Photo. Hold L, or the mouse button on the photo, to hear it too.")
+                if keyTime(a) != nil { Label("New key photo", systemImage: "photo.badge.checkmark").foregroundStyle(.orange) }
             }
             if library.sizes(a).raw > 0 { Text("RAW") }
             if library.isFavorite(a) { Image(systemName: "heart.fill").accessibilityLabel("Favorite") }
@@ -215,7 +228,7 @@ struct SortPage: View {
         .labelStyle(.titleAndIcon)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(.regularMaterial, in: Capsule())
-        .opacity(a.mediaSubtypes.contains(.photoLive) || library.sizes(a).raw > 0 || library.isFavorite(a) ? 1 : 0)
+        .opacity(isLive(a) || library.sizes(a).raw > 0 || library.isFavorite(a) ? 1 : 0)
     }
 
     // MARK: - The controls, laid over the photo
@@ -223,32 +236,37 @@ struct SortPage: View {
     private func controls(_ a: PHAsset) -> some View {
         VStack(spacing: 10) {
             if compared == nil && !zoom {
-                if canTrim(a) { if !isStill(a) { TrimBar(asset: a, playback: a.mediaType == .video ? playback : motion, content: strip, trim: trimBinding(a)) } }
+                if canTrim(a) { TrimBar(asset: a, playback: playback, content: strip, trim: trimBinding(a)) }
+                else if isChoosingKey(a) { KeyBar(asset: a, picture: keyPicture, content: keyStrip, time: keyBinding(a)) { toggleKeyStrip(a) } }
                 else if a.mediaType == .video { VideoControls(playback: playback) }
             }
             if let draft { draftStrip(draft) } else if !similarPhotos(a).isEmpty && !zoom { similarStrip(a) }
-            if isStill(a), !zoom, compared == nil, let s = stillSizes(a) { stillSummary(a, s) }
-            // narrow window: the date goes first
-            ViewThatFits(in: .horizontal) { choiceButtons(a, date: true); choiceButtons(a, date: false) }
+            if isStill(a), !isChoosingKey(a), !zoom, compared == nil, let s = stillSizes(a) { stillSummary(a, s) }
+            // narrow window: the date goes first, then the names of what is only for some photos
+            ViewThatFits(in: .horizontal) { choiceButtons(a, date: true); choiceButtons(a, date: false); choiceButtons(a, date: false, isCompact: true) }
         }
     }
 
-    private func choiceButtons(_ a: PHAsset, date: Bool) -> some View {
+    private func choiceButtons(_ a: PHAsset, date: Bool, isCompact: Bool = false) -> some View {
             let currentChoice = draft?.choice(a.localIdentifier)       // in the group: the current choice of this photo
             return HStack(spacing: 8) {
                 ChoiceButton("Delete", "trash", .red, "←", isActive: currentChoice == .delete) { choose(.delete) }
                 ChoiceButton("Compress", "arrow.down.right.and.arrow.up.left", currentChoice == .compress ? .blue : .primary, "↓", isActive: currentChoice == .compress) { perform(.compress) }
-                    .disabled(library.isProtected(a.localIdentifier))
-                    .help(library.isProtected(a.localIdentifier) ? "Protected: never compressed" : "Compress (↓)")
+                    .disabled(library.isProtected(a.localIdentifier) || keyTime(a) != nil)
+                    .help(library.isProtected(a.localIdentifier) ? "Protected: never compressed" : keyTime(a) != nil ? "The new key photo is already small: keep it (→)" : "Compress (↓)")
                 if splitObstacle(a) == nil {
                     ChoiceButton("RAW", "r.square", .primary, Action.raw.shortcutKey.uppercased()) { perform(.raw) }.help("Keep only the RAW, delete the JPEG")
                     ChoiceButton("JPEG", "photo", .primary, Action.jpeg.shortcutKey.uppercased()) { perform(.jpeg) }.help("Keep only the JPEG, delete the RAW")
                 }
-                if a.mediaSubtypes.contains(.photoLive) && library.sizes(a).raw == 0 {
+                if keyObstacle(a) == nil {
+                    ChoiceButton("Key Photo", "photo.badge.checkmark", keyTime(a) != nil ? .orange : .primary, Action.keyPhoto.shortcutKey.uppercased(), isActive: keyTime(a) != nil || isChoosingKey(a), isCompact: isCompact) { perform(.keyPhoto) }
+                        .help("Choose another frame of the Live Photo as its picture (K)")
+                }
+                if isLive(a) && library.sizes(a).raw == 0 {
                     let isStill = isStill(a)
-                    ChoiceButton(isStill ? "Live Removed" : "Remove Live", isStill ? "livephoto.slash" : "livephoto", isStill ? .orange : .primary, Action.live.shortcutKey.uppercased(), isActive: isStill) { perform(.live) }
+                    ChoiceButton(isStill ? "Live Removed" : "Remove Live", isStill ? "livephoto.slash" : "livephoto", isStill ? .orange : .primary, Action.live.shortcutKey.uppercased(), isActive: isStill, isCompact: isCompact) { perform(.live) }
                         .disabled(library.isProtected(a.localIdentifier))
-                        .help(isStill ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L to watch it, with sound.")
+                        .help(isStill ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L or the photo to watch it, with sound.")
                 }
                 ChoiceButton("Keep", "checkmark", .green, "→", isActive: currentChoice == .keep) { choose(.keep) }
                 if date {
@@ -280,14 +298,13 @@ struct SortPage: View {
     /// When compressing, the motion goes away unless the person put it back.
     private func compressesStill(_ a: PHAsset) -> Bool {
         if isStill(a) { return true }
-        if trim(a) != nil { return false }                                                              // trimming the motion is keeping it
         if let r = draft?.choices[a.localIdentifier]?.setting, r.keptFile == nil { return false }       // already compressed in the group, with its motion
         return library.sizes(a).live > 0
     }
 
     // MARK: - Trimming
 
-    private func canTrim(_ a: PHAsset) -> Bool { Compressor.canTrim(a, library.sizes(a)) && !library.isProtected(a.localIdentifier) }
+    private func canTrim(_ a: PHAsset) -> Bool { Compressor.canTrim(a) && !library.isProtected(a.localIdentifier) }
 
     private func trim(_ a: PHAsset) -> Trim? { (draft?.trims ?? trims)[a.localIdentifier] }
 
@@ -297,9 +314,46 @@ struct SortPage: View {
         return Binding(get: { (draft?.trims ?? trims)[id] }, set: { if draft != nil { draft?.trims[id] = $0 } else { trims[id] = $0 } })
     }
 
+    // MARK: - Another key photo
+
+    /// Can its key photo be changed here? nil if so, otherwise the reason.
+    private func keyObstacle(_ a: PHAsset) -> String? {
+        if !isLive(a) { return String(localized: "Not a Live Photo") }
+        if library.isProtected(a.localIdentifier) { return String(localized: "Protected: never compressed") }
+        if library.sizes(a).raw > 0 { return String(localized: "RAW photo: keep only the RAW or the JPEG instead") }
+        if a.hasAdjustments { return String(localized: "Edited in Photos: change its key photo there") }
+        return Compressor.canChooseKeyPhoto(a, library.sizes(a)) ? nil : String(localized: "Its motion isn't there")
+    }
+
+    private func keyTime(_ a: PHAsset) -> Double? { (draft?.keyTimes ?? keyTimes)[a.localIdentifier] }
+    private func isChoosingKey(_ a: PHAsset) -> Bool { choosingKey == a.localIdentifier }
+    /// The frame that takes the place of its picture, once it has been read.
+    private func newPicture(_ a: PHAsset) -> CGImage? { keyTime(a) != nil && keyPicture.assetID == a.localIdentifier ? keyPicture.image : nil }
+
+    /// Nothing is saved before the choice that follows.
+    private func keyBinding(_ a: PHAsset) -> Binding<Double?> {
+        let id = a.localIdentifier
+        return Binding(get: { (draft?.keyTimes ?? keyTimes)[id] }, set: { if draft != nil { draft?.keyTimes[id] = $0 } else { keyTimes[id] = $0 } })
+    }
+
+    /// K: opens the strip with the frames of the motion, or closes it. The chosen frame stays chosen.
+    private func toggleKeyStrip(_ a: PHAsset) {
+        focus = true
+        if let o = keyObstacle(a) { return showMessage(o) }
+        closeOverlay()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { choosingKey = isChoosingKey(a) ? nil : a.localIdentifier }
+    }
+
+    /// Opens the settings of a compression, if there is something to compress.
+    private func compress(_ a: PHAsset) {
+        if library.isProtected(a.localIdentifier) { showMessage(String(localized: "Protected: never compressed")) }
+        else if keyTime(a) != nil { showMessage(String(localized: "The new key photo is already small: keep it (→)")) }
+        else { compression = a }
+    }
+
     /// What removing the motion frees, and what is left.
     private func stillSizes(_ a: PHAsset) -> (freed: Int64, left: Int64)? {
-        let f = library.sizes(a), left = Compressor.estimate(a, .still, f)
+        let f = library.sizes(a), left = Compressor.estimate(a, CompressionSetting.kept(still: true, trim: nil, keyTime: keyTime(a)) ?? .still, f)
         return f.live > 0 && left < f.total ? (f.total - left, left) : nil
     }
 
@@ -310,7 +364,7 @@ struct SortPage: View {
             Image(systemName: "livephoto.slash").foregroundStyle(.orange).accessibilityHidden(true)
             Text("Without motion: \(Format.size(f.total)) → \(Format.size(s.left))").fontWeight(.medium)
             Text("−\(Format.size(s.freed))").fontWeight(.semibold).foregroundStyle(.green)
-            if both < s.left - s.left / 20 { Text("Compressed too (↓): ≈ \(Format.size(both))").foregroundStyle(.secondary) }
+            if keyTime(a) == nil, both < s.left - s.left / 20 { Text("Compressed too (↓): ≈ \(Format.size(both))").foregroundStyle(.secondary) }
         }
         .font(.callout).monospacedDigit().lineLimit(1).fixedSize()
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -321,7 +375,7 @@ struct SortPage: View {
     /// L: removes the motion, or puts it back. Nothing is saved before the choice that follows: keep, or compress.
     private func toggleMotion(_ a: PHAsset) {
         let id = a.localIdentifier
-        guard a.mediaSubtypes.contains(.photoLive) else { return showMessage(String(localized: "Not a Live Photo")) }
+        guard isLive(a) else { return showMessage(String(localized: "Not a Live Photo")) }
         if library.isProtected(id) { return showMessage(String(localized: "Protected: never compressed")) }
         if library.sizes(a).raw > 0 { return showMessage(String(localized: "RAW photo: keep only the RAW or the JPEG instead")) }
         if draft != nil { draft?.toggleStill(id) } else if stills.remove(id) == nil { stills.insert(id) }
@@ -331,7 +385,7 @@ struct SortPage: View {
         else { showMessage(String(localized: "The motion will be removed, the picture stays")) }
     }
 
-    private func silenceMotion() { livePress.stop(); hoversLive = false; if !motion.isPaused { motion.togglePlay() } }
+    private func silenceMotion() { livePress.stop(); hoversLive = false; choosingKey = nil }
 
     private func similarPhotos(_ a: PHAsset) -> [PHAsset] {
         let id = a.localIdentifier
@@ -418,9 +472,9 @@ struct SortPage: View {
     private func items(_ l: SimilarDraft) -> [PHAsset] { l.ids.compactMap { library.asset($0) } }
 
     private func gridPage(_ l: SimilarDraft) -> some View {
-        DraftGrid(draft: l, items: items(l), hovered: $hovered, open: { open($0) }, isPlaying: livePress.isPlaying) { a, c in
+        DraftGrid(draft: l, items: items(l), hovered: $hovered, open: { open($0) }, press: livePress) { a, c in
             focus = true
-            if c == .compress { compression = a } else { choose(c, on: a) }
+            if c == .compress { compress(a) } else { choose(c, on: a) }
         } toggleStill: { toggleMotion($0); focus = true } markAll: { c in draft?.markAll(c); focus = true } oneByOne: { perform(.grid) } leave: { leaveDraft() } confirm: { confirmDraft() }
     }
 
@@ -435,7 +489,7 @@ struct SortPage: View {
         closeOverlay()
         hovered = nil
         Images.preload([a] + s, pixels: grid ? 1024 : 2048)
-        draft = SimilarDraft(mainID: id, ids: s.map(\.localIdentifier), grid: grid, duplicates: double != nil, best: g?.best, previous: library.decisions, stills: stills, trims: trims)
+        draft = SimilarDraft(mainID: id, ids: s.map(\.localIdentifier), grid: grid, duplicates: double != nil, best: g?.best, previous: library.decisions, stills: stills, trims: trims, keyTimes: keyTimes)
         nav.undoDraft = { undo() }
     }
 
@@ -561,8 +615,10 @@ struct SortPage: View {
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 6)
-            .onChanged { dragOffset = CGSize(width: $0.translation.width, height: max(-10, $0.translation.height * 0.6)) }
+            // the button was held to watch the Live Photo: the photo stays where it is, and nothing is chosen
+            .onChanged { if !livePress.isPlaying { dragOffset = CGSize(width: $0.translation.width, height: max(-10, $0.translation.height * 0.6)) } }
             .onEnded { v in
+                guard dragOffset != .zero else { return }
                 let x = v.predictedEndTranslation.width
                 if v.translation.height > threshold && abs(v.translation.width) < threshold { springBack(); perform(.compress) }
                 else if v.translation.width > threshold || x > 420 { choose(.keep) }
@@ -597,7 +653,7 @@ struct SortPage: View {
         case .downArrow: perform(.compress)
         case .upArrow: undo()
         case .space: if onGrid { if let a = target ?? mainAsset { open(a) } } else { perform(current?.mediaType == .video ? .playPause : .zoom) }
-        case .return: if onGrid { confirmDraft() } else { return .ignored }
+        case .return: if onGrid { confirmDraft() } else if choosingKey != nil { closeKeyStrip() } else { return .ignored }
         case .escape: goBack()
         default:
             if onGrid, let draft, let n = Int(k.characters), n >= 1 {
@@ -612,8 +668,10 @@ struct SortPage: View {
         return .handled
     }
 
-    /// One step back: the zoom, then the grid, then the photo being sorted, then the home page.
-    private func goBack() { if zoom || compared != nil { closeOverlay() } else if draft != nil { backFromDraft() } else { leavePage() } }
+    private func closeKeyStrip() { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { choosingKey = nil } }
+
+    /// One step back: the zoom, the strip, then the grid, then the photo being sorted, then the home page.
+    private func goBack() { if zoom || compared != nil { closeOverlay() } else if choosingKey != nil { closeKeyStrip() } else if draft != nil { backFromDraft() } else { leavePage() } }
 
     /// Choices were made: the grid shows them, to confirm or to drop. Otherwise, leave right away.
     private func backFromDraft() { if onGrid || draft?.isPristine == true { leaveDraft() } else { backToGrid() } }
@@ -623,15 +681,15 @@ struct SortPage: View {
         if a == .similar { return draft == nil ? openDraft() : backFromDraft() }
         if a == .grid { return toggleGrid() }
         guard let c = target else { return }
-        if onGrid && [.zoom, .compare, .info, .playPause, .sound].contains(a) {     // from the grid: open it in full first
+        if onGrid && [.zoom, .compare, .info, .playPause, .sound, .keyPhoto].contains(a) {     // from the grid: open it in full first
             open(c)
             if a == .info { nav.showsInfo = true; return }
-            if a != .compare { return }
+            if a != .compare && a != .keyPhoto { return }
         }
         switch a {
         case .delete: choose(.delete)
         case .keep: choose(.keep)
-        case .compress: if !library.isProtected(c.localIdentifier) { compression = c } else { showMessage(String(localized: "Protected: never compressed")) }
+        case .compress: compress(c)
         case .raw, .jpeg: if let obstacle = splitObstacle(c) { showMessage(obstacle) } else { choose(.compress, setting: .only(a == .raw ? .raw : .jpeg)) }
         case .favorite: toggleFavorite(c)
         case .album: album = c
@@ -640,8 +698,9 @@ struct SortPage: View {
         case .similar, .grid: break
         case .info: nav.showsInfo.toggle()
         case .live: toggleMotion(c)
+        case .keyPhoto: toggleKeyStrip(c)
         case .playPause: playback.togglePlay()
-        case .sound: if c.mediaType == .video { playback.isMuted.toggle() } else { motion.isMuted.toggle() }
+        case .sound: playback.isMuted.toggle()
         }
     }
 
@@ -663,7 +722,7 @@ struct SortPage: View {
         guard let a = on ?? target, !pause else { return }
         let id = a.localIdentifier
         if onGrid { draft?.mark(id, c, setting: setting); return }
-        if !reduceMotion { leaving.append(LeavingItem(asset: a, direction: c)) }
+        if !reduceMotion { leaving.append(LeavingItem(asset: a, direction: c, picture: newPicture(a))) }
         dragOffset = .zero
         zoom = false; compared = nil; silenceMotion()
         if draft != nil {
@@ -674,9 +733,8 @@ struct SortPage: View {
         // it has similar photos that are kept: it wasn't bad, so the model must not learn from it
         let reason: Reason? = c != .delete ? nil : similarPhotos(a).contains { library.choice($0) != .delete } ? .similar : suggestion
         // without motion: if kept, the picture stays untouched; if compressed, the panel already took it into account
-        let isStill = c == .keep && stills.contains(id)
-        // trimmed, then kept: only what was cut goes away
-        let kept: CompressionSetting? = isStill ? .still : c == .keep ? trims[id].map { .trimmed($0) } : nil
+        // trimmed, then kept: only what was cut goes away; with another key photo, only the picture changes
+        let kept = c == .keep ? CompressionSetting.kept(still: stills.contains(id), trim: trims[id], keyTime: keyTimes[id]) : nil
         // the motion put back in the panel; removed there, it only goes with the compression: undo, then Keep, keeps it
         if c == .compress, let r = setting, r.keptFile == nil, r.removesMotion != true { stills.remove(id); trims[id] = r.trim }
         let d = Decision(choice: kept != nil ? .compress : c, setting: kept ?? setting, reason: reason)
@@ -761,13 +819,14 @@ extension UnitPoint { var point: CGPoint { CGPoint(x: x, y: y) } }
 private struct ChoiceButton: View {
     let title: LocalizedStringKey, icon: String, color: Color, shortcutKey: String, action: () -> Void
     var isActive = false       // it is already the choice of this photo
-    init(_ t: LocalizedStringKey, _ i: String, _ c: Color, _ k: String, isActive: Bool = false, _ a: @escaping () -> Void) { title = t; icon = i; color = c; shortcutKey = k; self.isActive = isActive; action = a }
+    var isCompact = false      // without its name
+    init(_ t: LocalizedStringKey, _ i: String, _ c: Color, _ k: String, isActive: Bool = false, isCompact: Bool = false, _ a: @escaping () -> Void) { title = t; icon = i; color = c; shortcutKey = k; self.isActive = isActive; self.isCompact = isCompact; action = a }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: icon).foregroundStyle(color).fontWeight(.semibold)
-                Text(title)
+                if !isCompact { Text(title) }
                 Text(shortcutKey).font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
             .fixedSize()
@@ -775,7 +834,7 @@ private struct ChoiceButton: View {
         }
         .buttonStyle(.bordered).controlSize(.large)
         .overlay { if isActive { RoundedRectangle(cornerRadius: 8).strokeBorder(color, lineWidth: 2).allowsHitTesting(false) } }
-        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityLabel(title).accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
@@ -800,12 +859,13 @@ private struct SwipeLabel: View {
 /// The photo already decided finishes leaving, without blocking the next one.
 private struct LeavingPhoto: View {
     let asset: PHAsset
+    let picture: CGImage?          // another key photo
     let direction: Choice
     let finished: () -> Void
     @State private var hasLeft = false
 
     var body: some View {
-        PhotoView(asset: asset, allowsNetwork: false)
+        Group { if let picture { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity, maxHeight: .infinity) } else { PhotoView(asset: asset, allowsNetwork: false) } }
             .offset(x: hasLeft ? (direction == .keep ? 700 : direction == .delete ? -700 : 0) : 0, y: hasLeft && direction == .compress ? 500 : 0)
             .opacity(hasLeft ? 0 : 1)
             .accessibilityHidden(true)

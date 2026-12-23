@@ -188,6 +188,12 @@ final class Library {
             missing[id] = nil
             e.append(("DELETE FROM decision WHERE id = ?", [.text(id)]))
         }
+        // version 3.2 could also trim the motion of a Live Photo: what was still waiting keeps all of it
+        for (id, d) in decisions where d.setting?.trim != nil && newIndex.byID[id]?.mediaType == .image {
+            let r = d.setting.flatMap { $0.isOnlyTrimmed ? nil : $0.with(trim: nil) }
+            decisions[id]?.choice = r == nil ? .keep : d.choice; decisions[id]?.setting = r
+            e.append(("UPDATE decision SET choice = ?, setting = ? WHERE id = ?", [.text((r == nil ? .keep : d.choice).rawValue), SQLValue(Storage.json(r)), .text(id)]))
+        }
         write(e)
         favorites = favorites.filter { id, f in newIndex.byID[id].map { $0.isFavorite != f } ?? false }
         version += 1

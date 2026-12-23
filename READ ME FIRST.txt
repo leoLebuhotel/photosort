@@ -35,7 +35,9 @@ Space or Z     zoom               pinch or double-click also work; Space plays o
 F favorite    A add to an album    C compare with a similar photo    S go through similar photos (G: in a grid)
 I details     M sound
 L              Live Photo: remove the motion (or put it back), then keep or compress as usual; the picture stays.
-               The space it frees shows right away, and what compressing the picture too would give. Hold L to watch it, with sound.
+               The space it frees shows right away, and what compressing the picture too would give.
+               Hold L, or the mouse button on the photo, to watch it, with sound.
+K              Live Photo: choose another key photo (see below).
 
 You can change the letters in Settings (Cmd-comma). Every action is also in the Photo menu.
 The filter button chooses photos or videos, the order, the size, a year, and a goal such as 10 minutes.
@@ -50,13 +52,22 @@ You only see what has no decision yet. "Already Kept" in the sidebar shows the r
 
 TRIM
 ----
-Under a video, or a Live Photo that keeps its motion, a strip of frames shows it from start to end. Drag its two ends to keep only a part:
+Under a video, a strip of frames shows it from start to end. Drag its two ends to keep only a part:
 it plays in a loop, and its new size shows right away. Then keep (right arrow) or compress (down arrow) as usual. The round arrow keeps everything.
 The rest is really gone from the new file, unlike in Photos, where the full length stays hidden. Until then nothing changes: it waits in Review,
 and undo works. Your original stays 30 days in Recently Deleted.
 The ends catch on the places where the picture can be copied exactly as it is. Anywhere else, the part you keep is encoded again at the same quality.
-Live Photo: the ends stop at the moment the photo was taken (the white dot), so the photo stays linked to its motion.
-Slo-mo, cinematic and spatial videos can't be trimmed here. In a Live Photo that was edited, the edit can no longer be undone once trimmed.
+Slo-mo, cinematic and spatial videos can't be trimmed here.
+
+
+KEY PHOTO
+---------
+K, or "Key Photo" under a Live Photo, opens a strip with the frames of its motion. Click one, or drag along the strip: it shows in full.
+The white dot is the original key photo; the round arrow goes back to it. K or Return closes the strip, and your choice stays.
+Then keep (right arrow): the picture changes and the motion stays. Or remove the motion too (L), then keep: only the picture you chose is left.
+It keeps the date, place and camera, but a frame has fewer pixels than a photo, about 3 megapixels on recent iPhones: both sizes are shown.
+It waits in Review like the rest, and your original stays 30 days in Recently Deleted.
+Not for RAW photos, nor for those edited in Photos: change their key photo there.
 
 
 ALREADY KEPT
@@ -88,7 +99,7 @@ Left, right    go from one setting to the next (or 1 to 9)    Up, down    the qu
 A before or after    C curtain, drag it across the picture    Return      confirm
 Videos: Original 70, 1080p 70, Original 60, 1080p 60; P prepares a 3-second preview.
 Live Photo: the motion goes away by default; L puts it back, or removes it; "Still Photo" removes the motion and leaves the picture untouched.
-The strip of frames is there too: every size shown is for the part you keep. "Trim Only" cuts without compressing.
+The strip of a video is there too: every size shown is for the part you keep. "Trim Only" cuts without compressing.
 
 
 SUGGESTIONS

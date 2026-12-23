@@ -10,7 +10,7 @@ struct CompressionPanel: View {
     let asset: PHAsset
     /// Live Photo: remove the motion, whatever the setting of the picture (L). The sorting page turns it on by default.
     @State var removesMotion = false
-    /// Only this part is kept, whatever the setting of the picture.
+    /// Video: only this part is kept, whatever the setting of the picture.
     @State var trim: Trim? = nil
     let onConfirm: (CompressionSetting) -> Void
     @Environment(Library.self) private var library
@@ -35,16 +35,15 @@ struct CompressionPanel: View {
     @State private var cameraMaker: String?           // notes that only the camera maker can read
     @State private var isFrozen = false            // its picture was chosen among the frames of the motion
     @State private var playback = VideoPlayback()
-    @State private var motion = VideoPlayback(waits: true)
     @State private var strip = StripContent()
 
     private var video: Bool { asset.mediaType == .video }
     private var sizes: FileSizes { library.sizes(asset) }
     private var presets: [Preset] { Compressor.presets(asset) }
-    private var canTrim: Bool { Compressor.canTrim(asset, sizes) && (video || !removesMotion) && setting.keptFile == nil }
-    /// Follows the handles of the strip: the picture is measured once, the rest is worked out right away.
+    private var canTrim: Bool { Compressor.canTrim(asset) }
+    /// Follows the handles of the strip.
     private var expectedBytes: Int64 {
-        if let bytes { return bytes + (setting.removesMotion == true ? 0 : Int64(Double(sizes.live) * (setting.trim?.share ?? 1))) }
+        if let bytes { return bytes + (setting.removesMotion == true ? 0 : sizes.live) }
         return min(sizes.total, Int64(Double(Compressor.estimate(asset, setting, sizes)) * (setting.isUntouched ? 1 : correction ?? 1)))
     }
     private var isMeasured: Bool { bytes != nil || correction != nil && !setting.isUntouched }
@@ -62,7 +61,7 @@ struct CompressionPanel: View {
         VStack(spacing: 0) {
             image.frame(height: canTrim ? 340 : 380)
             VStack(alignment: .leading, spacing: 14) {
-                if canTrim { TrimBar(asset: asset, playback: video ? playback : motion, content: strip, trim: $trim, showsSize: false).frame(maxWidth: .infinity) }
+                if canTrim { TrimBar(asset: asset, playback: playback, content: strip, trim: $trim, showsSize: false).frame(maxWidth: .infinity) }
                 optionRow
                 if isCustom { detail }
                 if sizes.live > 0 && setting.keptFile == nil { motionToggle }
@@ -96,7 +95,7 @@ struct CompressionPanel: View {
         .onChange(of: trim) {
             stopSample()
             // everything is back: there would be nothing left to trim
-            if trim == nil, setting.isOnlyTrimmed, let o = options.dropFirst(video ? 0 : 1).first { select(o) } else { setting = setting.with(trim: trim) }
+            if trim == nil, setting.isOnlyTrimmed, let o = options.first { select(o) } else { setting = setting.with(trim: trim) }
         }
         .onAppear {
             DispatchQueue.main.async { focus = true }
@@ -104,10 +103,10 @@ struct CompressionPanel: View {
             else { setting = withOptions(CompressionSetting(quality: 70, maxSide: 0)); isCustom = true }
         }
         .task { if !video { await prepare() } }
-        // the handles don't change the picture: it isn't measured again
+        // the handles don't change the setting of the picture
         .task(id: setting.with(trim: nil)) { bytes = nil; score = nil; correction = nil; if video { stopSample() } else { await measure() } }
         .onDisappear {
-            stopSample(); playback.close(); motion.close()
+            stopSample(); playback.close()
             livePress.stop()
             if let sources { Compressor.cleanUp(sources) }
             if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
@@ -128,7 +127,7 @@ struct CompressionPanel: View {
             if k.characters.lowercased() == "a" { viewMode = viewMode == .before ? .after : .before }
             else if k.characters.lowercased() == "c" { viewMode = .curtain }
             else if let g = ["r": KeptFile.raw, "j": .jpeg][k.characters.lowercased()], let o = options.first(where: { $0.setting?.keptFile == g }) { select(o) }
-            else if k.key == .space, canTrim { (video ? playback : motion).togglePlay() }
+            else if k.key == .space, canTrim { playback.togglePlay() }
             else if k.characters.lowercased() == "p", video, sample == nil, !isComputing { Task { await makeSample() } }
             else if let n = Int(k.characters), options.indices.contains(n - 1) { select(options[n - 1]) }
             else { return .ignored }
@@ -150,11 +149,10 @@ struct CompressionPanel: View {
                 BeforeAfterView(pair: .videos(a, b, CGSize(width: asset.pixelWidth, height: asset.pixelHeight)), mode: viewMode)
                     .onAppear { for l in [a, b] { l.seek(to: .zero); l.play() } }
             }
-            else if video && canTrim { VideoView(asset: asset, playback: playback, trim: trim).padding(12) }
+            else if canTrim { VideoView(asset: asset, playback: playback, trim: trim).padding(12) }
             else if let before { BeforeAfterView(pair: .images(before, after), mode: after == nil ? .before : viewMode) }
             else { PhotoView(asset: asset).padding(12) }
-            if canTrim && !video { MotionView(asset: asset, playback: motion, isWatched: livePress.isPlaying, sound: true, trim: trim) }
-            else if asset.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: asset, isPlaying: livePress.isPlaying, sound: true).opacity(livePress.isPlaying ? 1 : 0).allowsHitTesting(false) }
+            if asset.mediaSubtypes.contains(.photoLive) { LiveMotion(asset: asset, isPlaying: livePress.isPlaying, sound: true) }
             if let t = downloadProgress, t < 1 { ICloudProgress(progress: t) } else if isComputing { ProgressView().padding(14).background(.regularMaterial, in: Circle()) }
         }
         .overlay(alignment: .bottom) {
@@ -186,7 +184,7 @@ struct CompressionPanel: View {
         if sizes.live > 0 && sizes.raw == 0 {
             l.append(Option(title: String(localized: "Still Photo"), detail: String(localized: "Picture untouched"), bytes: Compressor.estimate(asset, .still, sizes), setting: .still))
         }
-        if canTrim, let trim { l.append(Option(title: String(localized: "Trim Only"), detail: video ? String(localized: "Same quality") : String(localized: "Picture untouched"), bytes: Compressor.estimate(asset, .trimmed(trim), sizes), setting: Self.onlyTrimmed)) }
+        if canTrim, let trim { l.append(Option(title: String(localized: "Trim Only"), detail: String(localized: "Same quality"), bytes: Compressor.estimate(asset, .trimmed(trim), sizes), setting: Self.onlyTrimmed)) }
         l.append(Option(title: String(localized: "Custom"), detail: String(localized: "Your settings")))
         return l
     }
@@ -208,7 +206,6 @@ struct CompressionPanel: View {
 
     /// The motion is back: a "still" photo would have nothing left to lighten, so go back to the recommended setting.
     private func motionChanged() {
-        // removed: nothing left to trim, and a photo that was only trimmed becomes a still one
         if !removesMotion, setting.untouched == true, let o = options.dropFirst().first { select(o) } else { setting = withOptions(setting) }
     }
 
@@ -272,7 +269,7 @@ struct CompressionPanel: View {
             Spacer()
             if let errorText { Label(errorText, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(2) }
             else if !isWorthIt { Text("Already small: nothing to gain").foregroundStyle(.secondary) }
-            else if video && setting.isOnlyTrimmed { Text("Same quality") }
+            else if setting.isOnlyTrimmed { Text("Same quality") }
             else if setting.keptFile != nil || setting.isUntouched { Text("Picture unchanged") }
             else if video { Text(sample == nil ? "Preview to compare" : "Compare before and after").foregroundStyle(.secondary) }
             else if let score {

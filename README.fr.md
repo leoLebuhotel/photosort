@@ -13,7 +13,8 @@ Elle peut aussi :
 - trouver les doublons, les photos semblables, les floues, les vieilles captures d'écran, les notes manuscrites et les photos de diapos
 - passer les photos semblables une par une ou en grille, et choisir lesquelles garder, supprimer ou compresser
 - compresser les grosses vidéos, retirer l'animation des Live Photos, ou ne garder que le RAW ou le JPEG quand il y a les deux
-- couper les vidéos et l'animation des Live Photos : seule la partie choisie est écrite dans le nouveau fichier, rien n'y reste caché
+- couper les vidéos : seule la partie choisie est écrite dans le nouveau fichier, rien n'y reste caché
+- choisir une autre photo principale pour une Live Photo, puis garder l'animation ou seulement l'image
 - trier par personne, ou par plusieurs personnes ensemble, avec des visages reconnus sur le Mac
 - trier par lieu, sur une carte où les photos sont groupées, ou dans une liste de villes et de pays
 - afficher au-dessus de chaque photo les mégapixels, l'appareil, l'objectif et le lieu, pour savoir ce qu'on supprime
@@ -58,13 +59,15 @@ cd photosort
 | ↑ ou ⌘Z | Annuler |
 | R / J | Photos RAW + JPEG : ne garder que le RAW, ou que le JPEG |
 | Espace | Zoomer, ou lire une vidéo |
-| Tirer les bouts de la bande | Couper une vidéo, ou l'animation d'une Live Photo |
+| Tirer les bouts de la bande | Couper une vidéo |
 | F | Favori |
 | A | Ajouter à un album |
 | C | Comparer avec une photo semblable |
 | S | Passer les semblables, une par une |
 | G | Semblables : passer de la grille au une par une |
 | L | Live Photo : retirer l'animation et voir la place gagnée, ou maintenir pour la voir avec le son |
+| Maintenir le clic sur une photo | Voir la Live Photo avec le son |
+| K | Live Photo : choisir une autre photo principale |
 | I | Infos |
 | Échap | Retour à l'accueil |
 

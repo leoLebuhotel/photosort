@@ -23,7 +23,9 @@ Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vid�
 F favori    A ajouter à un album    C comparer avec une semblable    S passer les semblables ensemble (G : en grille)
 I infos     M son
 L           Live Photo : retirer l'animation (ou la remettre), puis gardez ou compressez comme d'habitude ; l'image reste.
-            La place gagnée s'affiche aussitôt, et ce que donnerait une compression en plus. Maintenez L pour la revoir avec le son.
+            La place gagnée s'affiche aussitôt, et ce que donnerait une compression en plus.
+            Maintenez L, ou le clic sur la photo, pour la revoir avec le son.
+K           Live Photo : choisir une autre photo principale (voir plus bas).
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
@@ -38,15 +40,24 @@ Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dan
 
 COUPER
 ------
-Sous une vidéo, ou une Live Photo qui garde son animation, une bande d'images la montre du début à la fin. Tirez ses deux bouts pour
+Sous une vidéo, une bande d'images la montre du début à la fin. Tirez ses deux bouts pour
 n'en garder qu'une partie : elle se lit en boucle, et sa nouvelle taille s'affiche aussitôt. Puis gardez (flèche droite) ou compressez
 (flèche bas) comme d'habitude. La flèche ronde garde tout.
 Le reste disparaît vraiment du nouveau fichier, à la différence de Photos, où la vidéo entière reste cachée. D'ici là, rien ne change :
 le choix attend dans la revue, et l'annulation marche. Votre original reste 30 jours dans « Supprimés récemment ».
 Les bouts s'accrochent aux endroits où l'image peut être copiée telle quelle. Ailleurs, la partie gardée est réencodée à la même qualité.
-Live Photo : les bouts s'arrêtent au moment où la photo a été prise (le point blanc), pour qu'elle reste liée à son animation.
-Les vidéos au ralenti, cinématiques et spatiales ne se coupent pas ici. Si une Live Photo a été retouchée, la retouche ne pourra plus
-être annulée une fois l'animation coupée.
+Les vidéos au ralenti, cinématiques et spatiales ne se coupent pas ici.
+
+
+PHOTO PRINCIPALE
+----------------
+K, ou « Photo principale » sous une Live Photo, ouvre une bande avec les images de son animation. Cliquez sur l'une d'elles, ou glissez
+le long de la bande : elle s'affiche en grand. Le point blanc est la photo principale d'origine ; la flèche ronde y revient.
+K ou Entrée ferme la bande, et votre choix reste.
+Puis gardez (flèche droite) : l'image change et l'animation reste. Ou retirez aussi l'animation (L), puis gardez : il ne reste que l'image choisie.
+Elle garde la date, le lieu et l'appareil, mais elle a moins de pixels qu'une photo, environ 3 mégapixels sur les iPhone récents :
+les deux tailles sont affichées. Le choix attend dans la revue, et votre original reste 30 jours dans « Supprimés récemment ».
+Pas pour les photos RAW, ni pour celles retouchées dans Photos : changez leur photo principale là-bas.
 
 
 DÉJÀ GARDÉES
@@ -79,7 +90,7 @@ Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    l
 A avant ou après      C rideau, à glisser sur l'image          Entrée       valider
 Vidéos : Original 70, 1080p 70, Original 60, 1080p 60 ; P prépare un aperçu de 3 secondes.
 Live Photo : l'animation est retirée d'office ; L la remet, ou la retire ; « Photo fixe » la retire et laisse l'image intacte.
-La bande d'images est là aussi : chaque taille affichée vaut pour la partie gardée. « Couper seulement » coupe sans compresser.
+La bande d'une vidéo est là aussi : chaque taille affichée vaut pour la partie gardée. « Couper seulement » coupe sans compresser.
 
 
 SUGGESTIONS

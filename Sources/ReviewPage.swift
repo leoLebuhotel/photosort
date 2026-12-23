@@ -209,12 +209,13 @@ private struct CompressionRow: View {
     let onPreview: (PHAsset) -> Void
     @Environment(Library.self) private var library
     @Environment(CompressionJob.self) private var job
+    @State private var newPicture: CGImage?
 
     var body: some View {
         let f = library.sizes(asset), r = library.decisions[asset.id]?.setting ?? CompressionSetting(quality: 60, maxSide: 0), prepared = job.preparedItem(asset.id)
         let losses = Compressor.losses(asset, r, f, isFrozen: prepared?.isFrozen == true)
         HStack(spacing: 12) {
-            Button { onPreview(asset) } label: { PhotoView(asset: asset, fills: true, allowsNetwork: false).frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6)) }.buttonStyle(.plain).help("Preview")
+            Button { onPreview(asset) } label: { picture(prepared).frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6)) }.buttonStyle(.plain).help("Preview")
             VStack(alignment: .leading, spacing: 2) {
                 Text(Format.date(asset.creationDate)).fontWeight(.medium)
                 Text(describe(r)).font(.callout).foregroundStyle(.secondary)
@@ -235,12 +236,23 @@ private struct CompressionRow: View {
         .padding(.vertical, 4)
     }
 
+    /// Another key photo: the new picture, once it is ready.
+    @ViewBuilder private func picture(_ p: PreparedItem?) -> some View {
+        PhotoView(asset: asset, fills: true, allowsNetwork: false)
+            .overlay { if let newPicture { Color.clear.overlay { Image(decorative: newPicture, scale: 1).resizable().aspectRatio(contentMode: .fill) }.clipped() } }
+            .task(id: p?.file) {
+                newPicture = nil
+                guard let p, p.setting.keyTime != nil else { return }
+                newPicture = await Task.detached { Compressor.thumbnail(p.file, 160) }.value
+            }
+    }
+
     private func describe(_ r: CompressionSetting) -> String {
         if let t = r.trim {
-            let whole = asset.mediaType == .video ? asset.duration : t.end, a = Format.seconds(t.start, of: whole), b = Format.seconds(t.end, of: whole)
-            let part = asset.mediaType == .video ? String(localized: "Trimmed: \(a) to \(b)") : String(localized: "Motion trimmed: \(a) to \(b)")
-            return part + " · " + (!r.isUntouched ? describe(r.with(trim: nil)) : asset.mediaType == .video ? String(localized: "same quality") : String(localized: "picture unchanged"))
+            let a = Format.seconds(t.start, of: asset.duration), b = Format.seconds(t.end, of: asset.duration)
+            return String(localized: "Trimmed: \(a) to \(b)") + " · " + (r.isUntouched ? String(localized: "same quality") : describe(r.with(trim: nil)))
         }
+        if r.keyTime != nil { return r.removesMotion == true ? String(localized: "New key photo, turned into a still photo") : String(localized: "New key photo, motion kept") }
         if let g = r.keptFile { return g == .jpeg ? String(localized: "Keep the JPEG, untouched") : String(localized: "Keep the RAW, untouched") }
         if r.isUntouched { return r.removesMotion == true ? library.hidesMotion(asset) ? String(localized: "Remove the hidden motion, picture unchanged") : String(localized: "Turn into a still photo, picture unchanged") : String(localized: "Remove the hidden original, picture unchanged") }
         let q = String(localized: "Quality \(r.quality)")

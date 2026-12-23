@@ -13,9 +13,12 @@ struct SimilarDraft {
     private(set) var stills: Set<String>             // Live Photos whose motion is removed, kept or compressed
     /// Among them, those whose motion only goes away because they are compressed: any other choice brings it back.
     private var byCompression: Set<String> = []
-    /// The part that is kept of a Live Photo's motion, kept or compressed.
+    /// The part that is kept of a video, kept or compressed.
     var trims: [String: Trim]
-    private var undoStack: [(choices: [String: Decision], stills: Set<String>, byCompression: Set<String>, trims: [String: Trim], openID: String?)] = []
+    /// The frame chosen as the new key photo of a Live Photo.
+    var keyTimes: [String: Double]
+    private struct Step { let choices: [String: Decision], stills: Set<String>, byCompression: Set<String>, trims: [String: Trim], keyTimes: [String: Double], openID: String? }
+    private var undoStack: [Step] = []
     var openID: String? {                  // the photo open in full; nil: the grid
         didSet { if let openID { lastOpened = openID } else { gridSeen = true } }
     }
@@ -28,7 +31,7 @@ struct SimilarDraft {
     var isPristine: Bool { !gridSeen && !canUndo }
 
     /// Everything is kept at first, except what already has a choice.
-    init(mainID: String, ids: [String], grid: Bool = false, duplicates: Bool = false, best: String? = nil, previous: [String: Decision] = [:], stills: Set<String> = [], trims: [String: Trim] = [:]) {
+    init(mainID: String, ids: [String], grid: Bool = false, duplicates: Bool = false, best: String? = nil, previous: [String: Decision] = [:], stills: Set<String> = [], trims: [String: Trim] = [:], keyTimes: [String: Double] = [:]) {
         self.mainID = mainID
         self.ids = [mainID] + ids.filter { $0 != mainID }
         self.duplicates = duplicates
@@ -37,6 +40,7 @@ struct SimilarDraft {
         choices = [:]
         self.stills = stills
         self.trims = trims
+        self.keyTimes = keyTimes
         openID = grid ? nil : mainID
         gridSeen = grid
         for id in self.ids { store(id, previous[id] ?? Decision(choice: .keep)) }
@@ -45,26 +49,30 @@ struct SimilarDraft {
     func choice(_ id: String) -> Choice { choices[id]?.choice ?? .keep }
     var canUndo: Bool { !undoStack.isEmpty }
 
+    private mutating func remember() { undoStack.append(Step(choices: choices, stills: stills, byCompression: byCompression, trims: trims, keyTimes: keyTimes, openID: openID)) }
+
     mutating func mark(_ id: String, _ c: Choice, setting: CompressionSetting? = nil) {
-        undoStack.append((choices, stills, byCompression, trims, openID))
+        remember()
         if c != .compress { restoreMotion(id) }
         store(id, Decision(choice: c, setting: setting))
     }
 
-    /// A photo made still, with its picture untouched, is a photo kept without its motion; one that is only trimmed is kept too.
+    /// A photo made still, with its picture untouched, is a photo kept without its motion; a video that is only trimmed, or a photo with another
+    /// key photo, are kept too.
     private mutating func store(_ id: String, _ d: Decision) {
-        choices[id] = d.setting == .still || d.setting?.isOnlyTrimmed == true ? Decision(choice: .keep) : d
+        choices[id] = d.setting == .still || d.setting?.isOnlyTrimmed == true || d.setting?.keyTime != nil ? Decision(choice: .keep) : d
         guard d.choice == .compress, let r = d.setting, r.keptFile == nil else { return }
-        if r.removesMotion != true { trims[id] = r.trim }
+        trims[id] = r.trim
+        keyTimes[id] = r.keyTime
         if r.removesMotion != true { stills.remove(id); byCompression.remove(id) }
-        else if stills.insert(id).inserted, d.setting != .still { byCompression.insert(id) }
+        else if stills.insert(id).inserted, !r.isUntouched { byCompression.insert(id) }
     }
 
     private mutating func restoreMotion(_ id: String) { if byCompression.remove(id) != nil { stills.remove(id) } }
 
     /// Removes the motion of a Live Photo, or puts it back, whatever the choice for the picture.
     mutating func toggleStill(_ id: String) {
-        undoStack.append((choices, stills, byCompression, trims, openID))
+        remember()
         byCompression.remove(id)
         if stills.remove(id) == nil { stills.insert(id) }
     }
@@ -74,18 +82,18 @@ struct SimilarDraft {
         let d = choices[id] ?? Decision(choice: .keep)
         switch d.choice {
         case .delete: return d
-        case .keep: return stills.contains(id) ? Decision(choice: .compress, setting: .still) : trims[id].map { Decision(choice: .compress, setting: .trimmed($0)) } ?? d
+        case .keep: return CompressionSetting.kept(still: stills.contains(id), trim: trims[id], keyTime: keyTimes[id]).map { Decision(choice: .compress, setting: $0) } ?? d
         case .compress: return stills.contains(id) ? Decision(choice: .compress, setting: (d.setting ?? CompressionSetting(quality: 60, maxSide: 0)).with(removesMotion: true)) : Decision(choice: .compress, setting: d.setting?.with(removesMotion: false).with(trim: trims[id]))
         }
     }
 
     /// Keeping everything leaves what was to be compressed as it was.
     mutating func markAll(_ c: Choice) {
-        undoStack.append((choices, stills, byCompression, trims, openID))
+        remember()
         for id in ids where choice(id) != c && !(c == .keep && choice(id) == .compress) { if c != .compress { restoreMotion(id) }; choices[id] = Decision(choice: c) }
     }
 
-    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, byCompression, trims, openID) = a } }
+    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, byCompression, trims, keyTimes, openID) = (a.choices, a.stills, a.byCompression, a.trims, a.keyTimes, a.openID) } }
 
     /// The next photo; after the last one, the grid.
     mutating func advance() {
@@ -117,7 +125,7 @@ struct DraftGrid: View {
     let items: [PHAsset]
     @Binding var hovered: String?
     let open: (PHAsset) -> Void
-    let isPlaying: Bool                      // L held down: the Live Photo under the pointer plays
+    let press: LivePress                     // L or the mouse button held down: the Live Photo under the pointer plays
     let mark: (PHAsset, Choice) -> Void
     let toggleStill: (PHAsset) -> Void
     let markAll: (Choice) -> Void
@@ -174,10 +182,10 @@ struct DraftGrid: View {
     private func tile(_ a: PHAsset, _ n: Int) -> some View {
         let id = a.localIdentifier, e = draft.choice(id), live = a.mediaSubtypes.contains(.photoLive), isStill = draft.stills.contains(id), color: Color = e == .keep ? .green : e == .delete ? .red : .blue
         return VStack(spacing: 8) {
-            Button { open(a) } label: {
+            Button { if !live || !press.hasPlayed { open(a) } } label: {
                 PhotoView(asset: a)
                     .opacity(e == .delete ? 0.4 : 1)
-                    .overlay { if isPlaying && hovered == id && live { LivePhotoView(asset: a, isPlaying: true, sound: true).allowsHitTesting(false) } }
+                    .overlay { if press.isPlaying && hovered == id && live { LiveMotion(asset: a, isPlaying: true, sound: true) } }
                     .overlay(alignment: .topLeading) { badges(a, n).padding(4) }
                     .overlay(alignment: .topTrailing) {
                         if hovered == id { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold)).padding(7).background(.regularMaterial, in: Circle()).padding(4) }
@@ -185,6 +193,7 @@ struct DraftGrid: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .holdToPlay(press, isLive: live)
             .help("See this photo in full, with every sorting command (Space)")
             .accessibilityLabel(Format.description(a))
             HStack(spacing: 6) {
@@ -196,7 +205,7 @@ struct DraftGrid: View {
                 if live && library.sizes(a).raw == 0 {
                     StateButton(nil, isStill ? "livephoto.slash" : "livephoto", .orange, isStill) { toggleStill(a) }
                         .disabled(library.isProtected(id))
-                        .help(isStill ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L to watch it, with sound.")
+                        .help(isStill ? "The motion will be removed. Click to keep it (L)." : "Remove the motion, keep the picture (L). Hold L or the photo to watch it, with sound.")
                         .accessibilityLabel("Remove Live Photo Motion")
                 }
             }
@@ -214,6 +223,7 @@ struct DraftGrid: View {
             if id == draft.mainID { Text("Main Photo") }
             if id == draft.best { Text("Best") }
             if library.sizes(a).raw > 0 { Text("RAW") }
+            if draft.keyTimes[id] != nil { Image(systemName: "photo.badge.checkmark").help("New key photo").accessibilityLabel("New key photo") }
             if a.mediaType == .video { Text(Format.duration(a.duration)) }
             if library.isFavorite(a) { Image(systemName: "heart.fill").accessibilityLabel("Favorite") }
         }

@@ -172,7 +172,7 @@ struct ICloudProgress: View {
 
 // MARK: - Video
 
-/// Plays a video: starts by itself, muted, in a loop, with a bar to move through it. Or the motion of a Live Photo, once asked.
+/// Plays a video: starts by itself, muted, in a loop, with a bar to move through it.
 @MainActor
 @Observable
 final class VideoPlayback {
@@ -186,8 +186,6 @@ final class VideoPlayback {
     var trim: Trim? { didSet { if trim != oldValue { limit() } } }
     /// A handle is being moved: the picture under it is shown, still.
     private(set) var isScrubbing = false
-    /// The motion of a Live Photo waits to be asked: until then, the photo stays on screen.
-    private let waits: Bool
     /// The view that shows the video. The previous one is still leaving when the next one is already there: it must not stop anything.
     private(set) var viewID: UUID?
     @ObservationIgnored private var key = ""
@@ -197,12 +195,10 @@ final class VideoPlayback {
     @ObservationIgnored private var upcoming: Set<String> = []
     @ObservationIgnored private var loopObserver: NSObjectProtocol?
     @ObservationIgnored private var timeObserver: Any?
-    /// The motion of Live Photos, and made-up videos: files of our own, deleted once they are no longer needed.
+    /// Made-up videos: files of our own, deleted once they are no longer needed.
     @ObservationIgnored private var files: [String: Task<URL?, Never>] = [:]
     @ObservationIgnored private var wantedTime: Double?
     @ObservationIgnored private var isSeeking = false
-
-    init(waits: Bool = false) { self.waits = waits }
 
     /// Changes if the video is edited.
     static func key(_ a: PHAsset) -> String { "\(a.localIdentifier)|\(a.modificationDate?.timeIntervalSince1970 ?? 0)" }
@@ -210,7 +206,7 @@ final class VideoPlayback {
     func load(_ a: PHAsset, viewID v: UUID, trim t: Trim? = nil) {
         stop()
         viewID = v; key = Self.key(a); trim = t
-        duration = a.duration; elapsed = 0; isPaused = waits
+        duration = a.duration; elapsed = 0; isPaused = false
         if let l = readyPlayers.first(where: { $0.key == key })?.player, l.currentItem?.status != .failed { play(l, duration: a.duration) } else { requestItem(a) }
         dropStale()
     }
@@ -224,9 +220,9 @@ final class VideoPlayback {
 
     private func requestItem(_ a: PHAsset) {
         let k = Self.key(a), d = a.duration
-        if a is DemoAsset || a.mediaType == .image {
+        if let demo = a as? DemoAsset {
             guard files[k] == nil else { return }
-            let t = Task<URL?, Never> { if let d = a as? DemoAsset { try? await d.movie() } else { try? await Compressor.motionFile(a) } }
+            let t = Task<URL?, Never> { try? await demo.movie() }
             files[k] = t
             Task {
                 guard let f = await t.value, files[k] != nil else { files[k] = nil; return }
@@ -284,10 +280,10 @@ final class VideoPlayback {
         }
         duration = d
         elapsed = isOutside ? start : here
-        isPaused = waits
+        isPaused = false
         player = l
         limit()
-        if !isPaused { l.play() }
+        l.play()
     }
 
     private static func time(_ t: Double) -> CMTime { CMTime(seconds: t, preferredTimescale: 600) }
@@ -304,13 +300,6 @@ final class VideoPlayback {
         guard let player else { return }
         isPaused.toggle()
         isPaused ? player.pause() : player.play()
-    }
-
-    /// L held down: what is kept plays from its start, then the photo comes back.
-    func watch(_ on: Bool, sound: Bool) {
-        guard let player else { return }
-        player.isMuted = on ? !sound : isMuted
-        if on { seek(trim?.start ?? 0); isPaused = false; player.play() } else { isPaused = true; player.pause() }
     }
 
     func seek(_ t: Double) {
@@ -378,37 +367,6 @@ struct VideoView: View {
     }
 }
 
-/// The motion of a Live Photo over its picture: hidden until it plays, or a handle of the strip moves.
-struct MotionView: View {
-    let asset: PHAsset
-    @Bindable var playback: VideoPlayback
-    /// Held L, or the pointer on "LIVE".
-    let isWatched: Bool
-    var sound = false
-    var trim: Trim? = nil
-    @State private var key = UUID()
-
-    var body: some View {
-        let isShown = playback.viewID == key && playback.player != nil && (isWatched || !playback.isPaused || playback.isScrubbing)
-        ZStack {
-            if playback.viewID == key, let l = playback.player { VideoLayer(player: l).opacity(isShown ? 1 : 0) }
-            else { LivePhotoView(asset: asset, isPlaying: isWatched, sound: sound).opacity(isWatched ? 1 : 0) }     // still on its way
-        }
-        .allowsHitTesting(false)
-        // not for every photo when sorting fast
-        .task(id: asset.localIdentifier) { try? await Task.sleep(for: .milliseconds(300)); if !Task.isCancelled { playback.load(asset, viewID: key, trim: trim) } }
-        .onChange(of: trim) { if playback.viewID == key { playback.trim = trim } }
-        .onChange(of: isWatched) {
-            guard playback.viewID == key, playback.player != nil else { return }
-            playback.watch(isWatched, sound: sound)
-        }
-        // it arrives while L is already held down
-        .onChange(of: playback.player != nil) { if isWatched, playback.viewID == key { playback.watch(true, sound: sound) } }
-        .onChange(of: sound) { if isWatched { playback.player?.isMuted = !sound } }
-        .onDisappear { playback.leave(key) }
-    }
-}
-
 /// Play, pause, position and sound.
 struct VideoControls: View {
     @Bindable var playback: VideoPlayback
@@ -444,8 +402,24 @@ struct VideoLayer: NSViewRepresentable {
 
 // MARK: - Live Photo
 
+/// A Live Photo over its picture, for as long as it is being watched: Apple's own player, as in Photos.
+struct LiveMotion: View {
+    let asset: PHAsset
+    let isPlaying: Bool
+    var sound = false
+    @State private var demo = VideoPlayback()
+
+    var body: some View {
+        Group {
+            if !(asset is DemoAsset) { LivePhotoView(asset: asset, isPlaying: isPlaying, sound: sound) }
+            else if isPlaying { VideoView(asset: asset, playback: demo).onDisappear { demo.close() } }
+        }
+        .opacity(isPlaying ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// The motion of a Live Photo, played while `isPlaying` is true.
-struct LivePhotoView: NSViewRepresentable {
+private struct LivePhotoView: NSViewRepresentable {
     let asset: PHAsset
     let isPlaying: Bool
     var sound = false
@@ -491,22 +465,20 @@ struct LivePhotoView: NSViewRepresentable {
 }
 
 /// The L key: a short press removes the motion or puts it back, a long press shows it with sound until the key is released.
+/// The mouse button held on the photo shows it the same way.
 @MainActor
 @Observable
 final class LivePress {
     private(set) var isPlaying = false
+    /// The last press played it: its release isn't a click.
+    @ObservationIgnored private(set) var hasPlayed = false
     @ObservationIgnored private var isDown = false
     @ObservationIgnored private var delay: Task<Void, Never>?
     static let delay = Duration.milliseconds(300)
 
     func handle(_ phase: KeyPress.Phases, onShortPress: () -> Void) {
         if phase == .down {
-            stop()
-            isDown = true
-            delay = Task { [weak self] in
-                try? await Task.sleep(for: Self.delay)
-                if !Task.isCancelled, let self, self.isDown { self.isPlaying = true }
-            }
+            begin()
         } else if phase == .up, isDown {
             let wasWatching = isPlaying
             stop()
@@ -514,7 +486,43 @@ final class LivePress {
         }
     }
 
+    /// Pressed: it plays if it is still held in a moment.
+    func begin() {
+        stop()
+        isDown = true; hasPlayed = false
+        delay = Task { [weak self] in
+            try? await Task.sleep(for: Self.delay)
+            if !Task.isCancelled, let self, self.isDown { self.hasPlayed = true; self.isPlaying = true }
+        }
+    }
+
     func stop() { delay?.cancel(); delay = nil; isDown = false; if isPlaying { isPlaying = false } }
+}
+
+/// Holding the mouse button still on a Live Photo plays it until the button is released. A click, a double-click or a drag keep their own meaning.
+private struct HoldToPlay: ViewModifier {
+    let press: LivePress
+    let isLive: Bool
+    private enum Hold { case none, still, moved }
+    @GestureState private var hold = Hold.none         // goes back to `none` by itself, even if the gesture is interrupted
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($hold) { v, s, _ in
+                if s != .moved { s = max(abs(v.translation.width), abs(v.translation.height)) < 6 ? .still : .moved }
+            }, including: isLive ? .all : .subviews)
+            .onChange(of: hold) {
+                switch hold {
+                case .still: press.begin()
+                case .moved: if !press.isPlaying { press.stop() }
+                case .none: press.stop()
+                }
+            }
+    }
+}
+
+extension View {
+    func holdToPlay(_ p: LivePress, isLive: Bool) -> some View { modifier(HoldToPlay(press: p, isLive: isLive)) }
 }
 
 extension KeyPress {

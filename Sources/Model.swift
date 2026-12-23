@@ -19,17 +19,22 @@ struct CompressionSetting: Codable, Hashable {
     var untouched: Bool? = nil
     /// iPhone 16 and newer: the Photographic Style can no longer be changed, and the person saw that before confirming.
     var dropsStyle: Bool? = nil
-    /// Video, or motion of a Live Photo: only this part is kept.
+    /// Video: only this part is kept.
     var trim: Trim? = nil
+    /// Live Photo: the frame of its motion that becomes its picture, in seconds.
+    var keyTime: Double? = nil
 
     var isUntouched: Bool { untouched == true || quality >= 100 }
     static let still = CompressionSetting(quality: 100, maxSide: 0, removesMotion: true, untouched: true)
+    /// Another key photo, with or without the motion. A frame is light already: nothing else is compressed.
+    static func key(_ t: Double, still: Bool) -> CompressionSetting { CompressionSetting(quality: 100, maxSide: 0, removesMotion: still ? true : nil, untouched: true, keyTime: t) }
+    /// What becomes of an item that is kept: nil if nothing changes.
+    static func kept(still: Bool, trim: Trim?, keyTime: Double?) -> CompressionSetting? { keyTime.map { .key($0, still: still) } ?? (still ? .still : trim.map { .trimmed($0) }) }
     static func only(_ g: KeptFile) -> CompressionSetting { CompressionSetting(quality: 100, maxSide: 0, keptFile: g) }
     /// The same setting, with or without the motion. RAW or JPEG only: it goes away in any case.
-    /// Without motion, there is nothing left to trim.
-    func with(removesMotion s: Bool) -> CompressionSetting { var r = self; if keptFile == nil { r.removesMotion = s ? true : nil; if s { r.trim = nil } }; return r }
+    func with(removesMotion s: Bool) -> CompressionSetting { var r = self; if keptFile == nil { r.removesMotion = s ? true : nil }; return r }
     /// The same setting for this part only, or for everything.
-    func with(trim t: Trim?) -> CompressionSetting { var r = self; r.trim = keptFile == nil && removesMotion != true ? t : nil; return r }
+    func with(trim t: Trim?) -> CompressionSetting { var r = self; r.trim = t; return r }
     /// Only trimmed: picture and sound keep their quality.
     static func trimmed(_ t: Trim) -> CompressionSetting { CompressionSetting(quality: 100, maxSide: 0, untouched: true, trim: t) }
     var isOnlyTrimmed: Bool { trim != nil && isUntouched }

@@ -1,10 +1,10 @@
-// The strip of frames with two handles: the part of a video, or of a Live Photo's motion, that is kept. It plays in a loop,
+// The strip of frames with two handles: the part of a video that is kept. It plays in a loop,
 // and what it weighs is shown while a handle moves. Nothing is written before the choice that follows, then the usual confirmation.
 import AVFoundation
 import Photos
 import SwiftUI
 
-/// What the strip knows about the video on screen: a few pictures, its frames, and when the photo was taken for a Live Photo.
+/// What a strip knows about its video: a few pictures, its frames, and when the photo was taken for the motion of a Live Photo.
 @MainActor
 @Observable
 final class StripContent {
@@ -54,6 +54,31 @@ final class StripContent {
         let s = table?.snapped(t, isStart: isStart, within: reach) ?? t
         return (low...max(low, high)).contains(s) ? s : t
     }
+
+    /// The frame at this place, as a new key photo. nil on the one the camera chose: its own picture is better.
+    func keyTime(at t: Double, of duration: Double, reach: Double) -> Double? {
+        let t = min(max(0, t), max(0, duration - 0.02)), x = table?.frameTime(at: t) ?? t
+        guard let stillTime else { return x }
+        return abs(t - stillTime) <= reach || x == table?.frameTime(at: stillTime) ? nil : x
+    }
+}
+
+/// The pictures of a strip. Until its frames are there, the photo or the poster frame takes their place.
+struct StripPictures: View {
+    let asset: PHAsset
+    let content: StripContent
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<StripContent.count, id: \.self) { k in
+                Color.black.overlay {
+                    if let im = content.pictures[k] { Image(decorative: im, scale: 1).resizable().aspectRatio(contentMode: .fill) }
+                    else { PhotoView(asset: asset, fills: true, allowsNetwork: false).accessibilityHidden(true) }
+                }
+                .clipped()
+            }
+        }
+    }
 }
 
 struct TrimStrip: View {
@@ -74,7 +99,7 @@ struct TrimStrip: View {
             let w = max(1, g.size.width - 2 * grip), a = trim?.start ?? 0, b = trim?.end ?? duration
             let x = { (t: Double) in grip + w * CGFloat(min(1, max(0, t / duration))) }
             ZStack(alignment: .topLeading) {
-                pictures.frame(width: w, height: height).clipShape(RoundedRectangle(cornerRadius: 4)).offset(x: grip)
+                StripPictures(asset: asset, content: content).frame(width: w, height: height).clipShape(RoundedRectangle(cornerRadius: 4)).offset(x: grip)
                 Rectangle().fill(.black.opacity(0.6)).frame(width: max(0, x(a) - grip), height: height).offset(x: grip)
                 Rectangle().fill(.black.opacity(0.6)).frame(width: max(0, grip + w - x(b)), height: height).offset(x: x(b))
                 if let s = content.stillTime {
@@ -94,19 +119,6 @@ struct TrimStrip: View {
         .frame(height: height)
         .allowsHitTesting(isReady).opacity(isReady ? 1 : 0.6)
         .help("Drag the two ends to keep only a part")
-    }
-
-    /// Until the frames are there, the photo or the poster frame takes their place.
-    private var pictures: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<StripContent.count, id: \.self) { k in
-                Color.black.overlay {
-                    if let im = content.pictures[k] { Image(decorative: im, scale: 1).resizable().aspectRatio(contentMode: .fill) }
-                    else { PhotoView(asset: asset, fills: true, allowsNetwork: false).accessibilityHidden(true) }
-                }
-                .clipped()
-            }
-        }
     }
 
     private func handle(_ icon: String, _ color: Color, isStart: Bool) -> some View {
@@ -163,7 +175,7 @@ struct TrimBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Button { playback.togglePlay() } label: { Image(systemName: playback.isPaused ? "play.fill" : "pause.fill").frame(width: 16) }
-                .help(asset.mediaType == .video ? "Play or pause (Space)" : "Play the motion").accessibilityLabel(playback.isPaused ? "Play" : "Pause")
+                .help("Play or pause (Space)").accessibilityLabel(playback.isPaused ? "Play" : "Pause")
             TrimStrip(asset: asset, playback: playback, content: content, trim: $trim).frame(minWidth: 180, maxWidth: 560)
             VStack(alignment: .leading, spacing: 1) {
                 if let trim {

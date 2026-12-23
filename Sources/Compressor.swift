@@ -96,7 +96,8 @@ enum Compressor {
             i.duration = t.duration
             return min(part, estimateVideo(i, r.quality, r.maxSide))
         }
-        let live = r.removesMotion == true ? 0 : Int64(Double(f.live) * (r.trim?.share ?? 1))
+        let live = r.removesMotion == true ? 0 : f.live
+        if r.keyTime != nil { return min(shown - f.live, keyPhotoBytes) + live }
         if r.isUntouched { return shown - f.live + live }
         if a.mediaType == .video { return min(f.total, estimateVideo(approximateInfo(a, f), r.quality, r.maxSide)) }
         let image = f.jpeg > 0 ? f.jpeg : f.total - f.hiddenOriginal - f.live
@@ -105,9 +106,8 @@ enum Compressor {
 
     /// Can the edit still be changed? If so, the original, the edited picture and the adjustments are all kept.
     /// Always for a Live Photo made still, and for a portrait: otherwise its blur would be frozen.
-    /// Never when the motion is trimmed: the edit also applies to the original video, which would stay in full.
     static func keepsEdit(_ a: PHAsset, _ r: CompressionSetting) -> Bool {
-        guard a.mediaType == .image, a.hasAdjustments, r.keptFile == nil, r.trim == nil else { return false }
+        guard a.mediaType == .image, a.hasAdjustments, r.keptFile == nil else { return false }
         return r.isUntouched ? r.removesMotion == true : a.mediaSubtypes.contains(.photoDepthEffect)
     }
 
@@ -132,10 +132,9 @@ enum Compressor {
         return drawsFromMotion(f)
     }
 
-    /// Slo-mo, cinematic and spatial videos are never trimmed: what makes them special is stored apart, along the whole video.
-    static func canTrim(_ a: PHAsset, _ f: FileSizes) -> Bool {
-        if a.mediaType != .video { return a.mediaSubtypes.contains(.photoLive) && f.live > 0 && f.raw == 0 }
-        return a.duration > 0.3 && a.mediaSubtypes.isDisjoint(with: [.videoHighFrameRate, .videoCinematic, .spatialMedia])
+    /// Only videos. Slo-mo, cinematic and spatial ones are never trimmed: what makes them special is stored apart, along the whole video.
+    static func canTrim(_ a: PHAsset) -> Bool {
+        a.mediaType == .video && a.duration > 0.3 && a.mediaSubtypes.isDisjoint(with: [.videoHighFrameRate, .videoCinematic, .spatialMedia])
     }
 
     /// Videos: four settings, from the best picture to the lightest. Side 0: the original size.
@@ -166,7 +165,11 @@ enum Compressor {
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.size(f.raw)))")) }
         if f.hiddenOriginal > 0 && (!keepsEdit(a, r) || isFrozen) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
-        if let t = r.trim { l.append(a.mediaType == .video ? String(localized: "What you cut: \(Format.seconds(a.duration - t.duration, of: a.duration)) of \(Format.seconds(a.duration, of: a.duration))") : String(localized: "The part of the motion you cut")) }
+        if let t = r.trim { l.append(String(localized: "What you cut: \(Format.seconds(a.duration - t.duration, of: a.duration)) of \(Format.seconds(a.duration, of: a.duration))")) }
+        if r.keyTime != nil {
+            l.append(String(localized: "The original key photo (\(Format.pixels(a.pixelWidth, a.pixelHeight))): the new one comes from the motion, with fewer pixels"))
+            if a.mediaSubtypes.contains(.photoDepthEffect) { l.append(String(localized: "The portrait blur")) }
+        }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
         if !PhotosMetadata.canWriteText { l.append(String(localized: "Captions and keywords typed in Photos")) }
@@ -522,13 +525,14 @@ enum Compressor {
     }
 
     /// When encoding, ImageIO leaves out some of the information (Lightroom settings, labels, rights…): it is put back, without encoding again.
-    static func restoreMetadata(_ f: URL, with src: URL) throws {
+    /// `only`: which parts, by their path; everything by default.
+    static func restoreMetadata(_ f: URL, with src: URL, only: @escaping (String) -> Bool = { _ in true }) throws {
         guard !lostInformation(f, src).isEmpty, let o = CGImageSourceCreateWithURL(src as CFURL, nil), let s = CGImageSourceCreateWithURL(f as CFURL, nil),
               let before = CGImageSourceCopyMetadataAtIndex(o, CGImageSourceGetPrimaryImageIndex(o), nil), let type = CGImageSourceGetType(s) else { return }
         let md = CGImageSourceCopyMetadataAtIndex(s, 0, nil).flatMap { CGImageMetadataCreateMutableCopy($0) } ?? CGImageMetadataCreateMutable()
         for block in [before] + xmpPackets(src) {
             CGImageMetadataEnumerateTagsUsingBlock(block, nil, nil) { path, tag in
-                if CGImageMetadataCopyTagWithPath(md, nil, path) == nil, let e = CGImageMetadataTagCopyNamespace(tag), let p = CGImageMetadataTagCopyPrefix(tag) {
+                if only(path as String), CGImageMetadataCopyTagWithPath(md, nil, path) == nil, let e = CGImageMetadataTagCopyNamespace(tag), let p = CGImageMetadataTagCopyPrefix(tag) {
                     CGImageMetadataRegisterNamespaceForPrefix(md, e, p, nil)
                     CGImageMetadataSetTagWithPath(md, nil, path, tag)
                 }
@@ -558,7 +562,7 @@ enum Compressor {
     }
 
     /// A date, a place or a camera that would have changed.
-    private static func changedFields(_ a: [String: String], _ b: [String: String]) -> [String] {
+    static func changedFields(_ a: [String: String], _ b: [String: String]) -> [String] {
         ["Exif.DateTimeOriginal", "Exif.OffsetTimeOriginal", "Exif.SubsecTimeOriginal", "GPS.Latitude", "GPS.LatitudeRef", "GPS.Longitude", "GPS.LongitudeRef", "TIFF.Make", "TIFF.Model", "Exif.LensModel", "TIFF.Orientation", "Apple.17"]
             .filter { a[$0] != nil && a[$0] != b[$0] }
     }
@@ -948,7 +952,8 @@ enum Compressor {
     }
 }
 
-/// The internal dates of a MOV or MP4 file (movie and tracks), in seconds since 1904. Written in place, without moving a byte.
+/// The internal dates of a MOV or MP4 file (movie and tracks), in seconds since 1904, and the moment of the picture in the video of a Live Photo.
+/// Written in place, without moving a byte.
 enum MovieDates {
     static let since1904: TimeInterval = 2_082_844_800
 
@@ -967,6 +972,54 @@ enum MovieDates {
             try h.seek(toOffset: start + UInt64(c.offset))
             try h.write(contentsOf: Data(o + o))            // creation, then modification
         }
+    }
+
+    /// Live Photo: from now on its picture is the frame shown at this moment, in seconds. The camera also notes how the photo lines up with
+    /// the video, to go smoothly from one to the other: with a frame of the video itself, there is nothing to line up.
+    /// Does nothing if the file is laid out in another way: the moment is a detail, the link between the two is elsewhere.
+    static func setStillTime(_ t: Double, in f: URL) throws {
+        let h = try FileHandle(forUpdating: f)
+        defer { try? h.close() }
+        guard let (start, d) = try moov(h), case let movie = boxes(d, 0..<d.count), let header = movie["mvhd"]?.first else { return }
+        let scale = readInt(d, header.lowerBound + (d[header.lowerBound] == 1 ? 20 : 12), 4), name = Array("com.apple.quicktime.still-image-time".utf8)
+        for track in movie["trak"] ?? [] where Data(d[track]).range(of: Data(name)) != nil {
+            let l = boxes(d, track)
+            guard let th = l["tkhd"]?.first, let list = l["edts"]?.first.flatMap({ boxes(d, $0)["elst"]?.first }) else { continue }
+            // the track waits (an empty piece), then holds a single sample: the wait gives the moment
+            let n = d[list.lowerBound] == 1 ? 8 : 4, m = d[th.lowerBound] == 1 ? 8 : 4, wait = list.lowerBound + 8, length = th.lowerBound + (m == 8 ? 28 : 20)
+            guard readInt(d, list.lowerBound + 4, 4) == 2, d[(wait + n)..<(wait + 2 * n)].allSatisfy({ $0 == 0xFF }) else { continue }
+            let old = readInt(d, wait, n), new = UInt64((t * Double(scale)).rounded())
+            for (place, size, v) in [(wait, n, new), (length, m, readInt(d, length, m) - old + new)] {
+                try h.seek(toOffset: start + UInt64(place))
+                try h.write(contentsOf: Data((0..<size).map { UInt8(truncatingIfNeeded: v >> UInt64(8 * (size - 1 - $0))) }))
+            }
+            guard let table = l["mdia"]?.first.flatMap({ boxes(d, $0)["minf"]?.first }).flatMap({ boxes(d, $0)["stbl"]?.first }).map({ boxes(d, $0) }), let sizes = table["stsz"]?.first,
+                  let place = table["stco"]?.first.map({ readInt(d, $0.lowerBound + 8, 4) }) ?? table["co64"]?.first.map({ readInt(d, $0.lowerBound + 8, 8) }) else { continue }
+            let one = Int(readInt(d, sizes.lowerBound + 4, 4)), size = one > 0 ? one : Int(readInt(d, sizes.lowerBound + 12, 4))
+            guard size < 10_000 else { continue }
+            try h.seek(toOffset: place)
+            let sample = [UInt8](try h.read(upToCount: size) ?? Data())
+            var p = 0
+            while p + 8 <= sample.count, case let e = Int(readInt(sample, p, 4)), e >= 8, p + e <= sample.count {
+                if e == 8 + 72 {                // the alignment: nine numbers, a 3 × 3 matrix
+                    try h.seek(toOffset: place + UInt64(p + 8))
+                    try h.write(contentsOf: Data((0..<9).flatMap { k in withUnsafeBytes(of: (k % 4 == 0 ? 1.0 : 0.0).bitPattern.bigEndian) { Array($0) } }))
+                }
+                p += e
+            }
+        }
+    }
+
+    /// What is inside a block, by name: the content of each one, without its header.
+    private static func boxes(_ d: [UInt8], _ r: Range<Int>) -> [String: [Range<Int>]] {
+        var l: [String: [Range<Int>]] = [:], p = r.lowerBound
+        while p + 8 <= r.upperBound {
+            let t = Int(readInt(d, p, 4))
+            guard t >= 8, p + t <= r.upperBound else { break }
+            l[String(decoding: d[p + 4..<p + 8], as: UTF8.self), default: []].append(p + 8..<p + t)
+            p += t
+        }
+        return l
     }
 
     private static func readInt(_ d: [UInt8], _ i: Int, _ n: Int) -> UInt64 { d[i..<i + n].reduce(0) { $0 << 8 | UInt64($1) } }
