@@ -118,7 +118,8 @@ private struct KeptGrid: View {
                 Button { perform(.album) } label: { Label("Add to Album", systemImage: "rectangle.stack.badge.plus") }.help("Add to an album (A)")
             }
             Spacer(minLength: 8)
-            Button(selection.count == items.count ? "Deselect All" : "Select All") { selection = selection.count == items.count ? [] : Set(items.map(\.id)) }.keyboardShortcut("a")
+            Button(selection.count == items.count ? "Deselect All" : "Select All") { toggleAll() }.keyboardShortcut("a").help("Select or deselect everything (⌘A or Ctrl-A)")
+                .background { Button("Select All") { toggleAll() }.keyboardShortcut("a", modifiers: .control).hidden().accessibilityHidden(true) }
             Menu("Change Decision") {
                 Button { perform(.delete) } label: { Label("Delete", systemImage: "trash") }
                 Button { perform(.compress) } label: { Label("Compress…", systemImage: "arrow.down.right.and.arrow.up.left") }.disabled(l.count != 1 || l.first.map { library.isProtected($0.id) } ?? true)
@@ -128,6 +129,8 @@ private struct KeptGrid: View {
         }
         .controlSize(.large).padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
     }
+
+    private func toggleAll() { selection = selection.count == items.count ? [] : Set(items.map(\.id)) }
 
     private func handleKey(_ k: KeyPress) -> KeyPress.Result {
         guard k.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
