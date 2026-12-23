@@ -28,6 +28,8 @@ struct PreparedItem: Identifiable, Codable {
         for p in editParts ?? [] { l[p.kind] = CompressionJob.bytes(p.file) }
         return l
     }
+    /// Another key photo: its real size, smaller than the original.
+    var newSize: String? { setting.keyTime == nil ? nil : Compressor.dimensions(file).map { Format.pixels($0.0, $0.1) } }
     var files: [URL] { [file] + (motion.map { [$0] } ?? []) + (editParts ?? []).map(\.file) }
 }
 

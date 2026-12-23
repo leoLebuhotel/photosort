@@ -65,7 +65,9 @@ KEY PHOTO
 K, or "Key Photo" under a Live Photo, opens a strip with the frames of its motion. Click one, or drag along the strip: it shows in full.
 The white dot is the original key photo; the round arrow goes back to it. K or Return closes the strip, and your choice stays.
 Then keep (right arrow): the picture changes and the motion stays. Or remove the motion too (L), then keep: only the picture you chose is left.
-It keeps the date, place and camera, but a frame has fewer pixels than a photo, about 3 megapixels on recent iPhones: both sizes are shown.
+It keeps the date, place and camera.
+CAREFUL: THE NEW PICTURE IS SMALLER. A frame has fewer pixels than a photo: about 3 megapixels on recent iPhones, instead of 12 or more.
+Both sizes are shown in orange when you choose, in Review, and again before anything is replaced.
 It waits in Review like the rest, and your original stays 30 days in Recently Deleted.
 Not for RAW photos, nor for those edited in Photos: change their key photo there.
 

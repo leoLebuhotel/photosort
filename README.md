@@ -14,7 +14,7 @@ It can also:
 - go through similar photos one by one or in a grid, and choose which ones to keep, delete or compress
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
 - trim videos: only the part you choose is written to the new file, with nothing hidden
-- choose another key photo for a Live Photo, then keep its motion or only the picture
+- choose another key photo for a Live Photo, then keep its motion or only the picture (the new picture is smaller, about 3 megapixels instead of 12: the app says so before you confirm)
 - sort by person, or by several people together, with faces recognized on your Mac
 - sort by place, from a map where photos are grouped, or from a list of cities and countries
 - show the megapixels, camera, lens and place above each photo, so you know what you're about to delete

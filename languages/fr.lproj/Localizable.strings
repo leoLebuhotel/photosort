@@ -608,9 +608,13 @@
 "The new key photo is already small: keep it (→)" = "La nouvelle photo principale est déjà légère : gardez-la (→)";
 "New key photo, motion kept" = "Nouvelle photo principale, animation gardée";
 "New key photo, turned into a still photo" = "Nouvelle photo principale, en photo fixe";
-"The original key photo (%@): the new one comes from the motion, with fewer pixels" = "La photo principale d’origine (%@) : la nouvelle vient de l’animation, avec moins de pixels";
 "The portrait blur" = "Le flou du portrait";
 "Its key photo can't be changed here, so it was left untouched." = "Sa photo principale ne peut pas être changée ici, donc elle est restée intacte.";
 "The frame you chose wasn't found, so it was left untouched." = "L’image choisie n’a pas été trouvée, donc l’original est resté intact.";
 "Remove the motion, keep the picture (L). Hold L or the photo to watch it, with sound." = "Retirer l’animation, garder la photo (L). Maintenez L ou la photo pour la voir, avec le son.";
 "Hold the pointer here to play the Live Photo. Hold L, or the mouse button on the photo, to hear it too." = "Laissez le pointeur ici pour lire la Live Photo. Maintenez L, ou le clic sur la photo, pour l’entendre aussi.";
+"Smaller: %@ instead of %@" = "Plus petite : %@ au lieu de %@";
+"Smaller picture: %@ instead of %@" = "Image plus petite : %@ au lieu de %@";
+"A frame of the motion has fewer pixels than the photo the camera took." = "Une image de l’animation a moins de pixels que la photo prise par l’appareil.";
+"The size of the picture: %@ instead of %@" = "La taille de l’image : %@ au lieu de %@";
+"The size of the picture (%@): the new key photo comes from the motion and is smaller" = "La taille de l’image (%@) : la nouvelle photo principale vient de l’animation et elle est plus petite";

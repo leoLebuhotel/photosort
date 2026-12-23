@@ -150,7 +150,7 @@ struct SortPage: View {
             }
         }
         .overlay(alignment: .bottom) { controls(a).padding(.bottom, 16).padding(.horizontal, 16) }
-        .overlay(alignment: .top) { if !zoom && compared == nil { DetailStrip(asset: a).padding(.top, 10).padding(.horizontal, 16) } }
+        .overlay(alignment: .top) { if !zoom && compared == nil { DetailStrip(asset: a, picture: newPicture(a)).padding(.top, 10).padding(.horizontal, 16) } }
         .overlay(alignment: .topTrailing) {
             if (zoom || compared != nil) {
                 Button { closeOverlay() } label: { Image(systemName: "xmark").padding(4) }.buttonStyle(.bordered).buttonBorderShape(.circle).padding(14).help("Close (Esc)").accessibilityLabel("Close")
@@ -241,6 +241,7 @@ struct SortPage: View {
                 else if a.mediaType == .video { VideoControls(playback: playback) }
             }
             if let draft { draftStrip(draft) } else if !similarPhotos(a).isEmpty && !zoom { similarStrip(a) }
+            if !isChoosingKey(a), compared == nil, let picture = newPicture(a) { SmallerPicture(asset: a, image: picture) }
             if isStill(a), !isChoosingKey(a), !zoom, compared == nil, let s = stillSizes(a) { stillSummary(a, s) }
             // narrow window: the date goes first, then the names of what is only for some photos
             ViewThatFits(in: .horizontal) { choiceButtons(a, date: true); choiceButtons(a, date: false); choiceButtons(a, date: false, isCompact: true) }

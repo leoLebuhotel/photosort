@@ -178,7 +178,7 @@ private struct ConfirmReplacement: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let rows = job.readyItems.compactMap { p in library.asset(p.id).map { (p, $0, Compressor.losses($0, p.setting, library.sizes($0), isFrozen: p.isFrozen == true)) } }.filter { !$0.2.isEmpty }
+        let rows = job.readyItems.compactMap { p in library.asset(p.id).map { (p, $0, Compressor.losses($0, p.setting, library.sizes($0), isFrozen: p.isFrozen == true, newSize: p.newSize)) } }.filter { !$0.2.isEmpty }
         VStack(alignment: .leading, spacing: 14) {
             Text("Replace \(Format.n(job.readyItems.count, .item)) in Photos?").font(.title2.bold())
             Text("Each smaller version takes the place of its original, with the same date, location, albums and favorite. The originals stay in Recently Deleted for 30 days.").fixedSize(horizontal: false, vertical: true)
@@ -213,7 +213,7 @@ private struct CompressionRow: View {
 
     var body: some View {
         let f = library.sizes(asset), r = library.decisions[asset.id]?.setting ?? CompressionSetting(quality: 60, maxSide: 0), prepared = job.preparedItem(asset.id)
-        let losses = Compressor.losses(asset, r, f, isFrozen: prepared?.isFrozen == true)
+        let losses = Compressor.losses(asset, r, f, isFrozen: prepared?.isFrozen == true, newSize: prepared?.newSize)
         HStack(spacing: 12) {
             Button { onPreview(asset) } label: { picture(prepared).frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6)) }.buttonStyle(.plain).help("Preview")
             VStack(alignment: .leading, spacing: 2) {

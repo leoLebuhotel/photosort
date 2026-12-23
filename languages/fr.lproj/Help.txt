@@ -55,8 +55,9 @@ K, ou « Photo principale » sous une Live Photo, ouvre une bande avec les image
 le long de la bande : elle s'affiche en grand. Le point blanc est la photo principale d'origine ; la flèche ronde y revient.
 K ou Entrée ferme la bande, et votre choix reste.
 Puis gardez (flèche droite) : l'image change et l'animation reste. Ou retirez aussi l'animation (L), puis gardez : il ne reste que l'image choisie.
-Elle garde la date, le lieu et l'appareil, mais elle a moins de pixels qu'une photo, environ 3 mégapixels sur les iPhone récents :
-les deux tailles sont affichées. Le choix attend dans la revue, et votre original reste 30 jours dans « Supprimés récemment ».
+Elle garde la date, le lieu et l'appareil.
+ATTENTION : LA NOUVELLE IMAGE EST PLUS PETITE. Elle a moins de pixels qu'une photo : environ 3 mégapixels sur les iPhone récents, au lieu
+de 12 ou plus. Les deux tailles s'affichent en orange au moment du choix, dans la revue, et encore avant de remplacer. Le choix attend dans la revue, et votre original reste 30 jours dans « Supprimés récemment ».
 Pas pour les photos RAW, ni pour celles retouchées dans Photos : changez leur photo principale là-bas.
 
 

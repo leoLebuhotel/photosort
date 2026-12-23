@@ -128,8 +128,9 @@ extension PhotosMetadata {
 
 extension Format {
     /// "12 MP", "0.9 MP"
-    static func megapixels(_ a: PHAsset) -> String {
-        let n = Double(a.pixelWidth * a.pixelHeight) / 1_000_000
+    static func megapixels(_ a: PHAsset) -> String { megapixels(a.pixelWidth, a.pixelHeight) }
+    static func megapixels(_ w: Int, _ h: Int) -> String {
+        let n = Double(w * h) / 1_000_000
         return String(localized: "\(n.formatted(.number.precision(.fractionLength(0...(n < 2 ? 1 : 0))).locale(locale))) MP")
     }
 
@@ -164,6 +165,8 @@ enum PhotoDetails {
 /// Above the photo: is it a good one, what took it, and where.
 struct DetailStrip: View {
     let asset: PHAsset
+    /// Another key photo, not saved yet: its size is the one that counts.
+    var picture: CGImage? = nil
     @State private var found: PhotoDetails.Found?
 
     var body: some View {
@@ -183,7 +186,8 @@ struct DetailStrip: View {
 
     private func strip(_ f: PhotoDetails.Found, _ more: [String?]) -> some View {
         HStack(spacing: 10) {
-            Text(Format.definition(asset)).fontWeight(.semibold).help("\(asset.pixelWidth) × \(asset.pixelHeight)")
+            if let picture { Label(Format.megapixels(picture.width, picture.height), systemImage: "exclamationmark.triangle.fill").fontWeight(.semibold).foregroundStyle(.orange).help(Text(verbatim: Format.pixels(picture.width, picture.height))) }
+            else { Text(Format.definition(asset)).fontWeight(.semibold).help("\(asset.pixelWidth) × \(asset.pixelHeight)") }
             if let c = f.camera.camera { Label(c, systemImage: "camera") }
             ForEach(Array(more.compactMap { $0 }.enumerated()), id: \.offset) { Text($0.element).foregroundStyle(.secondary) }
             if let l = asset.location { PlaceButton(coordinate: l.coordinate, name: f.place) }

@@ -158,18 +158,20 @@ enum Compressor {
 
     /// What won't follow, said before confirming.
     /// `style`, `cameraMaker`, `isFrozen` (an edit that can't be changed without the motion): read from the file, once downloaded.
-    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, cameraMaker: String? = nil, isFrozen: Bool = false) -> [String] {
+    /// `newSize`: of another key photo, once it is ready.
+    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, cameraMaker: String? = nil, isFrozen: Bool = false, newSize: String? = nil) -> [String] {
         var l: [String] = []
+        if r.keyTime != nil {
+            let size = Format.pixels(a.pixelWidth, a.pixelHeight)
+            l.append(newSize.map { String(localized: "The size of the picture: \($0) instead of \(size)") } ?? String(localized: "The size of the picture (\(size)): the new key photo comes from the motion and is smaller"))
+            if a.mediaSubtypes.contains(.photoDepthEffect) { l.append(String(localized: "The portrait blur")) }
+        }
         if let g = r.keptFile {
             l.append(g == .jpeg ? String(localized: "The RAW file (\(Format.size(f.raw)))") : String(localized: "The JPEG file (\(Format.size(f.jpeg)))"))
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.size(f.raw)))")) }
         if f.hiddenOriginal > 0 && (!keepsEdit(a, r) || isFrozen) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
         if let t = r.trim { l.append(String(localized: "What you cut: \(Format.seconds(a.duration - t.duration, of: a.duration)) of \(Format.seconds(a.duration, of: a.duration))")) }
-        if r.keyTime != nil {
-            l.append(String(localized: "The original key photo (\(Format.pixels(a.pixelWidth, a.pixelHeight))): the new one comes from the motion, with fewer pixels"))
-            if a.mediaSubtypes.contains(.photoDepthEffect) { l.append(String(localized: "The portrait blur")) }
-        }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
         if !PhotosMetadata.canWriteText { l.append(String(localized: "Captions and keywords typed in Photos")) }

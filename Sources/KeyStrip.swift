@@ -88,6 +88,25 @@ private struct KeyStrip: View {
     }
 }
 
+/// Under the photo once a frame is chosen: the new picture is smaller, said before keeping it.
+struct SmallerPicture: View {
+    let asset: PHAsset
+    let image: CGImage
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            Text("Smaller picture: \(Format.megapixels(image.width, image.height)) instead of \(Format.megapixels(asset))").fontWeight(.semibold)
+            Text("\(Format.pixels(image.width, image.height)) instead of \(Format.pixels(asset.pixelWidth, asset.pixelHeight))").foregroundStyle(.secondary)
+        }
+        .font(.callout).lineLimit(1).fixedSize()
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .help("A frame of the motion has fewer pixels than the photo the camera took.")
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The strip, what is chosen and what it costs in pixels.
 struct KeyBar: View {
     let asset: PHAsset
@@ -104,14 +123,13 @@ struct KeyBar: View {
                 .help("Click a frame, or drag along the strip. The white dot is the original key photo.")
             VStack(alignment: .leading, spacing: 1) {
                 Text(time == nil ? "Original key photo" : "New key photo").fontWeight(.semibold)
-                Group {
-                    if picture.didFail { Text("Its motion couldn't be loaded") }
-                    else if time != nil, let im = picture.image { Text("\(Format.pixels(im.width, im.height)) instead of \(Format.pixels(asset.pixelWidth, asset.pixelHeight))") }
-                    else { Text("Click a frame to choose it") }
-                }
-                .foregroundStyle(.secondary)
+                if picture.didFail { Text("Its motion couldn't be loaded").foregroundStyle(.secondary) }
+                else if time != nil, let im = picture.image {
+                    Label("Smaller: \(Format.megapixels(im.width, im.height)) instead of \(Format.megapixels(asset))", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .help("\(Format.pixels(im.width, im.height)) instead of \(Format.pixels(asset.pixelWidth, asset.pixelHeight))")
+                } else { Text("Click a frame to choose it").foregroundStyle(.secondary) }
             }
-            .font(.caption.monospacedDigit()).lineLimit(1).frame(width: 208, alignment: .leading)
+            .font(.caption.monospacedDigit()).lineLimit(1).frame(width: 240, alignment: .leading)
             Button { time = nil } label: { Image(systemName: "arrow.counterclockwise").frame(width: 16) }
                 .buttonStyle(.borderless).help("Back to the original key photo").accessibilityLabel("Back to the original key photo").opacity(time == nil ? 0 : 1).disabled(time == nil)
             Button("Done", action: close).help("Close the strip (Return)")
