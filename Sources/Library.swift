@@ -76,6 +76,9 @@ final class Library {
     @ObservationIgnored private var pendingReload: Task<Void, Never>?
     @ObservationIgnored private var isMeasuring = false
     @ObservationIgnored private var modifiedAt: [String: Double] = [:]
+    /// Changes when every size has to be measured again, once. 2: Photos had given their motion back to photos made still, without saying they changed.
+    private static let sizesVersion = "2"
+    @ObservationIgnored private var measuresAgain = false
 
     /// Who is on which photo, found by `People`.
     private(set) var peopleIndex = PeopleIndex()
@@ -107,6 +110,7 @@ final class Library {
             modifiedAt[id] = r.real(1)
             sizesByID[id] = FileSizes(total: r.int(2), live: r.int(3), hiddenOriginal: r.int(4), raw: r.int(5), jpeg: r.int(6), signature: r.text(7) ?? "")
         }
+        if b.meta("sizesVersion") != Self.sizesVersion { modifiedAt = [:]; measuresAgain = true }        // the old sizes are shown meanwhile
         recentAlbums = Storage.fromJSON([String].self, b.meta("recentAlbums")) ?? []
         if !Storage.demo { Task.detached(priority: .background) { Storage.backUp(b) } }
         if hasAccess { load() }
@@ -486,7 +490,12 @@ final class Library {
             guard let a = l.byID[id] else { return nil }
             return modifiedAt[id] == (a.modificationDate?.timeIntervalSince1970 ?? 0) ? nil : a
         }
-        guard !unmeasured.isEmpty else { measuring = nil; return }
+        guard !unmeasured.isEmpty else {
+            measuring = nil
+            // only once it is all done: if the app quits halfway, it starts over
+            if measuresAgain { measuresAgain = false; database.setMeta("sizesVersion", Self.sizesVersion) }
+            return
+        }
         isMeasuring = true
         measuring = unmeasured.count > 200 ? (0, unmeasured.count) : nil
         Task {
@@ -509,6 +518,20 @@ final class Library {
             version += 1
             measure()                                  // what changed in the meantime
         }
+    }
+
+    // MARK: - Hidden motions
+
+    /// A photo that isn't shown as a Live Photo, but whose motion is still in Photos and takes up space.
+    func hidesMotion(_ a: PHAsset) -> Bool { a.mediaType == .image && !a.mediaSubtypes.contains(.photoLive) && sizes(a).live > 0 }
+
+    /// Among these, the ones Photo Sort made still itself: Photos brought their motion back. The others may be Live Photos turned off on purpose.
+    func leftBehind(_ l: [PHAsset]) -> [PHAsset] {
+        let l = l.filter(hidesMotion)
+        guard !l.isEmpty else { return [] }
+        var made: Set<String> = []
+        try? database.read("SELECT new_id FROM history WHERE action = 'compress' AND new_id IS NOT NULL") { if let id = $0.text(0) { made.insert(id) } }
+        return l.filter { made.contains($0.localIdentifier) }
     }
 
     // MARK: - Deleting

@@ -242,7 +242,7 @@ private struct CompressionRow: View {
             return part + " · " + (!r.isUntouched ? describe(r.with(trim: nil)) : asset.mediaType == .video ? String(localized: "same quality") : String(localized: "picture unchanged"))
         }
         if let g = r.keptFile { return g == .jpeg ? String(localized: "Keep the JPEG, untouched") : String(localized: "Keep the RAW, untouched") }
-        if r.isUntouched { return r.removesMotion == true ? String(localized: "Turn into a still photo, picture unchanged") : String(localized: "Remove the hidden original, picture unchanged") }
+        if r.isUntouched { return r.removesMotion == true ? library.hidesMotion(asset) ? String(localized: "Remove the hidden motion, picture unchanged") : String(localized: "Turn into a still photo, picture unchanged") : String(localized: "Remove the hidden original, picture unchanged") }
         let q = String(localized: "Quality \(r.quality)")
         return r.maxSide > 0 ? q + " · " + (asset.mediaType == .video ? (r.maxSide >= 1920 ? "1080p" : "720p") : String(localized: "\(r.maxSide) px at most")) : q
     }

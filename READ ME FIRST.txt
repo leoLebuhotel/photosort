@@ -105,7 +105,8 @@ to decide with the arrows, as when sorting. Favorites are never suggested.
 FREE UP SPACE WITHOUT DELETING
 ------------------------------
   Live Photos     keep the picture, remove the motion; edits and portrait blur can still be changed. If you had chosen another
-                  key photo, that is the picture you keep, but the choice can't be changed anymore
+                  key photo, that is the picture you keep, but the choice can't be changed anymore.
+                  Photos made still before December 23, 2026 may still hold their motion, hidden: they come first, and one click selects them
   Edited Items    remove the hidden original that Photos keeps
   Videos          make large videos smaller
   RAW + JPEG      keep only one of the two files

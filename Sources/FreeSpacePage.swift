@@ -34,7 +34,8 @@ struct FreeSpacePage: View {
     @State private var keptFile: KeptFile = .jpeg
 
     var body: some View {
-        let l = list, total = l.reduce(Int64(0)) { $0 + gain($1) }
+        let all = eligible, hidden = kind == .live ? library.leftBehind(all) : [], first = Set(hidden.map(\.id)), l = hidden + all.filter { !first.contains($0.id) }
+        let total = l.reduce(Int64(0)) { $0 + gain($1) }
         VStack(spacing: 0) {
             VStack(spacing: 10) {
                 Picker("Kind", selection: $kind) { ForEach(SpaceKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
@@ -43,11 +44,14 @@ struct FreeSpacePage: View {
                 if kind == .raw { Picker("Keep", selection: $keptFile) { Text("JPEG").tag(KeptFile.jpeg); Text("RAW").tag(KeptFile.raw) }.pickerStyle(.segmented).fixedSize() }
             }
             .padding(.vertical, 16)
+            if !hidden.isEmpty { leftBehindCard(hidden) }
             if l.isEmpty {
                 ContentUnavailableView("Nothing Here", systemImage: "checkmark.circle", description: Text(kind == .videos && !includes1080p ? "Videos at 1080p or below keep their full quality. You can change this in Settings." : "Nothing to free up in this category."))
             } else {
                 ScrollView {
-                    PhotoGrid(items: l, selection: $selection, previewed: $previewed) { a in Text("Frees \(Format.size(gain(a)))") }.padding(20)
+                    PhotoGrid(items: l, selection: $selection, previewed: $previewed) { a in
+                        if kind == .live && library.hidesMotion(a) { Text("Hidden motion · \(Format.size(gain(a)))") } else { Text("Frees \(Format.size(gain(a)))") }
+                    }.padding(20)
                 }
                 HStack(spacing: 12) {
                     Button(selection.count == l.count ? "Deselect All" : "Select All") { toggleAll(l) }.keyboardShortcut("a").help("Select or deselect everything (⌘A or Ctrl-A)")
@@ -67,8 +71,22 @@ struct FreeSpacePage: View {
         .onChange(of: kind) { selection = [] }
     }
 
+    /// Photos made still by an earlier version, whose motion Photos kept: one click selects them. The other hidden motions are only shown.
+    private func leftBehindCard(_ l: [PHAsset]) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "livephoto.slash").font(.title2).foregroundStyle(.orange).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Already made still, but the motion is still hidden inside: \(Format.n(l.count, .photo)) · \(Format.size(l.reduce(0) { $0 + gain($1) }))").fontWeight(.medium)
+                Text("An earlier version of Photo Sort didn't really remove it. The picture won't change.").font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Select Them") { selection = Set(l.map(\.id)) }
+        }
+        .padding(14).background(.background.secondary, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 20)
+    }
+
     /// The biggest gains first; never what is protected, or already marked to compress or delete.
-    private var list: [PHAsset] {
+    private var eligible: [PHAsset] {
         library.sizesByID.compactMap { id, f -> (PHAsset, Int64)? in
             let isEligible: Bool = switch kind {
             case .live: f.live > 0 && f.raw == 0

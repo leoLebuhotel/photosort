@@ -181,7 +181,7 @@ enum Demo {
                 f.total = o
                 f.signature = "demo-\(n)"
                 var subtypes: PHAssetMediaSubtype = []
-                if live { subtypes.insert(.photoLive) }
+                if live && k != 12 { subtypes.insert(.photoLive) }       // one is no longer Live, but still holds its motion
                 if k % 10 == 7 { subtypes.insert(.photoDepthEffect) }
                 if k % 14 == 5 && !video { subtypes.insert(.photoScreenshot) }
                 l.append(DemoAsset.make(n, seed: k, variant: v, date: day.addingTimeInterval(Double(v) * 7), video: video, portrait: k % 4 == 1, subtypes: subtypes, favorite: k % 12 == 2, sizes: f, cast: video ? [] : [[], [0], [0, 1], [], [1], [0, 2, 3], [2], [], [0, 1, 2], [4], [], [3, 4], [0], [5]][k % 14]))

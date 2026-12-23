@@ -96,7 +96,9 @@ pour décider avec les flèches comme dans le tri. Les favoris ne sont jamais pr
 LIBÉRER DE LA PLACE SANS SUPPRIMER
 ----------------------------------
   Live Photos           garder l'image, retirer l'animation ; les retouches et le flou des portraits restent réglables. Si vous aviez choisi
-                        une autre photo principale, c'est elle qui reste, mais ce choix ne pourra plus être changé
+                        une autre photo principale, c'est elle qui reste, mais ce choix ne pourra plus être changé.
+                        Les photos rendues fixes avant le 23 décembre 2026 gardent parfois leur animation, cachée : elles viennent en
+                        premier, et un clic les sélectionne
   Éléments retouchés    retirer l'original caché que Photos conserve
   Vidéos                alléger les grosses vidéos
   RAW + JPEG            ne garder qu'un des deux fichiers

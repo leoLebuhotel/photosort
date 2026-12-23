@@ -593,3 +593,8 @@
 "Waiting in Review: %@" = "En attente dans la revue : %@";
 "Favorites updated: %@" = "Favoris mis à jour : %@";
 "%@: original kept, because Photos brought back what was to go." = "%@ : original gardé, car Photos a remis ce qui devait partir.";
+"Hidden motion · %@" = "Animation cachée · %@";
+"Already made still, but the motion is still hidden inside: %@ · %@" = "Déjà rendues fixes, mais l’animation est encore cachée dedans : %@ · %@";
+"An earlier version of Photo Sort didn't really remove it. The picture won't change." = "Une version précédente de Photo Sort ne l’avait pas vraiment retirée. L’image ne changera pas.";
+"Select Them" = "Les sélectionner";
+"Remove the hidden motion, picture unchanged" = "Retirer l’animation cachée, image inchangée";

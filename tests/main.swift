@@ -190,6 +190,20 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check(!three.contains(where: freshLib.isFavorite), "… and removed the same way")
     freshLib.undo()
 
+    title("Hidden motions")
+    let everything = freshLib.allIDs.compactMap { freshLib.asset($0) }, hiding = everything.filter(freshLib.hidesMotion)
+    check(hiding.count == 1 && !hiding[0].mediaSubtypes.contains(.photoLive) && Compressor.estimate(hiding[0], .still, freshLib.sizes(hiding[0])) == freshLib.size(hiding[0]) - freshLib.sizes(hiding[0]).live, "a photo that isn't Live anymore but still holds its motion is found, with what it frees")
+    check(freshLib.leftBehind(everything).isEmpty, "… it may have been turned off on purpose: not selected")
+    freshLib.record([("INSERT INTO history(date, action, id, new_id, name, bytes_before, bytes_after) VALUES(1, 'compress', 'old', ?, 'x', 2, 1)", [.text(hiding[0].id)])])
+    check(freshLib.leftBehind(everything) == hiding, "… made still by Photo Sort: selected with the others")
+    // Photos doesn't say that these files changed: the sizes saved by an earlier version are measured again
+    try freshLib.database.run("UPDATE sizes SET total = 1 WHERE id = ?", [.text(hiding[0].id)])
+    freshLib.database.setMeta("sizesVersion", nil)
+    let reopened = Library()
+    for _ in 0..<200 where !reopened.isLoaded || reopened.measuring != nil || reopened.database.meta("sizesVersion") != "2" { try await Task.sleep(for: .milliseconds(20)) }
+    check(reopened.size(hiding[0]) == freshLib.size(hiding[0]) && reopened.database.meta("sizesVersion") == "2", "sizes from an earlier version are measured again, and it is noted once done")
+    try freshLib.database.run("DELETE FROM history")
+
     title("Live Photo: removing the motion")
     var lf = SimilarDraft(mainID: "a", ids: ["b", "c", "d"], previous: ["d": Decision(choice: .compress, setting: .still)])
     let four: Set<String> = ["a", "b", "c", "d"]
@@ -227,7 +241,7 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check(Compressor.estimate(film, cutOnly, fs) == Int64(Double(fs.total - fs.hiddenOriginal) * 0.25), "the size follows the part that is kept")
     let both = Compressor.estimate(film, light.with(trim: Trim(start: 0, end: film.duration / 2, share: 0.5)), fs)
     check(abs(Double(both) / Double(whole) - 0.5) < 0.02 && Compressor.estimate(film, cutAndSmaller, fs) <= Compressor.estimate(film, cutOnly, fs), "… with a compression too, and never more than without it")
-    let livePhoto = freshLib.allIDs.compactMap { freshLib.asset($0) }.first { freshLib.sizes($0).live > 0 && freshLib.sizes($0).raw == 0 && !$0.hasAdjustments }!, ls = freshLib.sizes(livePhoto)
+    let livePhoto = freshLib.allIDs.compactMap { freshLib.asset($0) }.first { freshLib.sizes($0).live > 0 && freshLib.sizes($0).raw == 0 && !$0.hasAdjustments && $0.mediaSubtypes.contains(.photoLive) }!, ls = freshLib.sizes(livePhoto)
     check(Compressor.estimate(livePhoto, cutOnly, ls) == ls.total - ls.live + ls.live / 4 && Compressor.canTrim(livePhoto, ls) && Compressor.canTrim(film, fs), "a Live Photo: only its motion gets lighter")
     let special = [PHAssetMediaSubtype.videoHighFrameRate, .videoCinematic, .spatialMedia].map { DemoAsset.make(1, seed: 3, variant: 0, date: t0, video: true, portrait: false, subtypes: $0, favorite: false, sizes: fs) }
     check(special.allSatisfy { !Compressor.canTrim($0, fs) }, "slo-mo, cinematic and spatial videos can't be trimmed")

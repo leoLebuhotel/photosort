@@ -301,6 +301,8 @@ enum Compressor {
     static func downloadEdited(_ a: PHAsset, removesMotion: Bool, onProgress: @escaping @Sendable (Double) -> Void) async throws -> [FilePart] {
         var kinds: [PHAssetResourceType] = [.photo, .fullSizePhoto, .adjustmentData, .adjustmentBasePhoto]
         if !removesMotion { kinds += [.pairedVideo, .fullSizePairedVideo, .adjustmentBasePairedVideo] }
+        // the setting the camera chose for a portrait, that Photos goes back to when the edit is undone: no name in PhotoKit, but it takes it
+        if let t = PHAssetResourceType(rawValue: 16), PHAssetCreationRequest.supportsAssetResourceTypes((kinds + [t]).map { NSNumber(value: $0.rawValue) }) { kinds.append(t) }
         let res = PHAssetResource.assetResources(for: a), l = kinds.compactMap { g in res.first { $0.type == g } }
         guard [.photo, .fullSizePhoto, .adjustmentData].allSatisfy({ g in l.contains { $0.type == g } }), !res.contains(where: { $0.type == .alternatePhoto }) else {
             throw CompressionError.message(String(localized: "Its edits couldn't be kept, so it was left untouched."))
