@@ -48,6 +48,24 @@ Above the photo: megapixels, camera, lens and place. Click the place to see it o
 You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
 
 
+TRIM
+----
+Under a video, or a Live Photo that keeps its motion, a strip of frames shows it from start to end. Drag its two ends to keep only a part:
+it plays in a loop, and its new size shows right away. Then keep (right arrow) or compress (down arrow) as usual. The round arrow keeps everything.
+The rest is really gone from the new file, unlike in Photos, where the full length stays hidden. Until then nothing changes: it waits in Review,
+and undo works. Your original stays 30 days in Recently Deleted.
+The ends catch on the places where the picture can be copied exactly as it is. Anywhere else, the part you keep is encoded again at the same quality.
+Live Photo: the ends stop at the moment the photo was taken (the white dot), so the photo stays linked to its motion.
+Slo-mo, cinematic and spatial videos can't be trimmed here. In a Live Photo that was edited, the edit can no longer be undone once trimmed.
+
+
+ALREADY KEPT
+------------
+Everything you kept, in a grid. Click to select, Cmd or Shift for several, Cmd-A for all; double-click or Space to see one bigger.
+Then: F favorite, A add to an album, or "Change Decision" to delete, compress, or sort again. A single undo reverts it all.
+"One by One", at the top, goes through them with the arrows, from the photo you selected.
+
+
 PEOPLE
 ------
 Photo Sort groups photos by person, on your Mac only. On the home page, click a face to sort that person's photos.
@@ -70,6 +88,7 @@ Left, right    go from one setting to the next (or 1 to 9)    Up, down    the qu
 A before or after    C curtain, drag it across the picture    Return      confirm
 Videos: Original 70, 1080p 70, Original 60, 1080p 60; P prepares a 3-second preview.
 Live Photo: the motion goes away by default; L puts it back, or removes it; "Still Photo" removes the motion and leaves the picture untouched.
+The strip of frames is there too: every size shown is for the part you keep. "Trim Only" cuts without compressing.
 
 
 SUGGESTIONS
@@ -85,7 +104,8 @@ to decide with the arrows, as when sorting. Favorites are never suggested.
 
 FREE UP SPACE WITHOUT DELETING
 ------------------------------
-  Live Photos     keep the picture, remove the motion; edits and portrait blur can still be changed
+  Live Photos     keep the picture, remove the motion; edits and portrait blur can still be changed. If you had chosen another
+                  key photo, that is the picture you keep, but the choice can't be changed anymore
   Edited Items    remove the hidden original that Photos keeps
   Videos          make large videos smaller
   RAW + JPEG      keep only one of the two files
@@ -99,7 +119,7 @@ Delete      your Mac asks you to confirm. Items stay 30 days in Photos > Recentl
             they also go from your iPhone; in a Shared Library, they go for everyone.
 Compress    your Mac prepares the smaller versions while you keep sorting, checks them, then asks before
             replacing the originals. Date, location, camera, albums, favorite, name, HDR and Portrait depth are kept.
-            An original is only deleted once its new version has been read back in Photos; if anything is missing, it stays.
+            An original is only deleted once its new version has been read back in Photos, picture included; if anything is missing, it stays.
             Photo Sort tells you what won't be: people's names (Photos recognizes them again), the ability to
             undo an edit (except portraits and Live Photos made still), adjustable
             Photographic Style. Captions and keywords are kept on macOS 27 or newer.

@@ -36,6 +36,26 @@ Au-dessus de la photo : mégapixels, appareil, objectif et lieu. Un clic sur le 
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
 
 
+COUPER
+------
+Sous une vidéo, ou une Live Photo qui garde son animation, une bande d'images la montre du début à la fin. Tirez ses deux bouts pour
+n'en garder qu'une partie : elle se lit en boucle, et sa nouvelle taille s'affiche aussitôt. Puis gardez (flèche droite) ou compressez
+(flèche bas) comme d'habitude. La flèche ronde garde tout.
+Le reste disparaît vraiment du nouveau fichier, à la différence de Photos, où la vidéo entière reste cachée. D'ici là, rien ne change :
+le choix attend dans la revue, et l'annulation marche. Votre original reste 30 jours dans « Supprimés récemment ».
+Les bouts s'accrochent aux endroits où l'image peut être copiée telle quelle. Ailleurs, la partie gardée est réencodée à la même qualité.
+Live Photo : les bouts s'arrêtent au moment où la photo a été prise (le point blanc), pour qu'elle reste liée à son animation.
+Les vidéos au ralenti, cinématiques et spatiales ne se coupent pas ici. Si une Live Photo a été retouchée, la retouche ne pourra plus
+être annulée une fois l'animation coupée.
+
+
+DÉJÀ GARDÉES
+------------
+Tout ce que vous avez gardé, en grille. Un clic sélectionne, avec Cmd ou Maj pour plusieurs, Cmd-A pour tout ; double-clic ou Espace pour voir en grand.
+Ensuite : F favori, A ajouter à un album, ou « Changer le choix » pour supprimer, compresser ou trier à nouveau. Une seule annulation défait le tout.
+« Une par une », en haut, les passe avec les flèches, à partir de la photo sélectionnée.
+
+
 PERSONNES
 ---------
 Photo Sort regroupe les photos par personne, sur votre Mac seulement. Sur l'accueil, cliquez sur un visage pour trier ses photos.
@@ -59,6 +79,7 @@ Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    l
 A avant ou après      C rideau, à glisser sur l'image          Entrée       valider
 Vidéos : Original 70, 1080p 70, Original 60, 1080p 60 ; P prépare un aperçu de 3 secondes.
 Live Photo : l'animation est retirée d'office ; L la remet, ou la retire ; « Photo fixe » la retire et laisse l'image intacte.
+La bande d'images est là aussi : chaque taille affichée vaut pour la partie gardée. « Couper seulement » coupe sans compresser.
 
 
 SUGGESTIONS
@@ -74,7 +95,8 @@ pour décider avec les flèches comme dans le tri. Les favoris ne sont jamais pr
 
 LIBÉRER DE LA PLACE SANS SUPPRIMER
 ----------------------------------
-  Live Photos           garder l'image, retirer l'animation ; les retouches et le flou des portraits restent réglables
+  Live Photos           garder l'image, retirer l'animation ; les retouches et le flou des portraits restent réglables. Si vous aviez choisi
+                        une autre photo principale, c'est elle qui reste, mais ce choix ne pourra plus être changé
   Éléments retouchés    retirer l'original caché que Photos conserve
   Vidéos                alléger les grosses vidéos
   RAW + JPEG            ne garder qu'un des deux fichiers
@@ -88,7 +110,7 @@ Supprimer     votre Mac demande de confirmer. Tout reste 30 jours dans Photos > 
               cela part aussi de l'iPhone ; dans une photothèque partagée, pour tout le monde.
 Compresser    votre Mac prépare les versions plus légères pendant que vous triez, les contrôle, puis demande avant
               de remplacer. Date, lieu, appareil, albums, favori, nom, HDR et profondeur des portraits sont gardés.
-              Un original n'est supprimé qu'une fois sa nouvelle version relue dans Photos ; s'il manque quelque chose, il reste.
+              Un original n'est supprimé qu'une fois sa nouvelle version relue dans Photos, image comprise ; s'il manque quelque chose, il reste.
               Photo Sort dit ce qui ne l'est pas : noms des personnes (Photos les reconnaît à nouveau), annulation
               d'une retouche (sauf portraits et Live Photos rendues fixes), style photographique réglable. Légendes et mots-clés sont gardés à partir de macOS 27.
 La place revient quand « Supprimés récemment » est vidé, automatiquement après 30 jours.

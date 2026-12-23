@@ -13,9 +13,11 @@ Elle peut aussi :
 - trouver les doublons, les photos semblables, les floues, les vieilles captures d'écran, les notes manuscrites et les photos de diapos
 - passer les photos semblables une par une ou en grille, et choisir lesquelles garder, supprimer ou compresser
 - compresser les grosses vidéos, retirer l'animation des Live Photos, ou ne garder que le RAW ou le JPEG quand il y a les deux
+- couper les vidéos et l'animation des Live Photos : seule la partie choisie est écrite dans le nouveau fichier, rien n'y reste caché
 - trier par personne, ou par plusieurs personnes ensemble, avec des visages reconnus sur le Mac
 - trier par lieu, sur une carte où les photos sont groupées, ou dans une liste de villes et de pays
 - afficher au-dessus de chaque photo les mégapixels, l'appareil, l'objectif et le lieu, pour savoir ce qu'on supprime
+- revoir en grille tout ce qu'on a gardé, et changer les favoris, les albums ou les choix
 - trier seulement une année, un album ou un type de photo, ou commencer par les fichiers les plus lourds
 
 ![Choisir entre des photos semblables](images/similar.jpg)
@@ -56,6 +58,7 @@ cd photosort
 | ↑ ou ⌘Z | Annuler |
 | R / J | Photos RAW + JPEG : ne garder que le RAW, ou que le JPEG |
 | Espace | Zoomer, ou lire une vidéo |
+| Tirer les bouts de la bande | Couper une vidéo, ou l'animation d'une Live Photo |
 | F | Favori |
 | A | Ajouter à un album |
 | C | Comparer avec une photo semblable |

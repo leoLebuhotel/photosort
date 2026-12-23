@@ -13,9 +13,11 @@ It can also:
 - find duplicates, similar shots, blurry photos, old screenshots, handwritten notes and photos of slides
 - go through similar photos one by one or in a grid, and choose which ones to keep, delete or compress
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
+- trim videos and the motion of Live Photos: only the part you choose is written to the new file, with nothing hidden
 - sort by person, or by several people together, with faces recognized on your Mac
 - sort by place, from a map where photos are grouped, or from a list of cities and countries
 - show the megapixels, camera, lens and place above each photo, so you know what you're about to delete
+- look over everything you kept in a grid, and change favorites, albums or decisions
 - sort just one year, one album, one type of photo, or start with the biggest files
 
 ![Choosing between similar photos](images/similar.jpg)
@@ -56,6 +58,7 @@ This runs the tests and puts the app in your Applications folder. macOS may ask 
 | ↑ or ⌘Z | Undo |
 | R / J | For RAW + JPEG photos: keep only the RAW, or only the JPEG |
 | Space | Zoom, or play a video |
+| Drag the ends of the strip | Trim a video, or the motion of a Live Photo |
 | F | Favorite |
 | A | Add to an album |
 | C | Compare with a similar photo |
