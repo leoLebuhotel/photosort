@@ -1,5 +1,6 @@
 // Demo: "Photo Sort.app" launched with --demo shows made-up pictures, without opening the library.
 // Used to try the app, show it and check the screens. Nothing is written to Photos or to the real choices.
+import AVFoundation
 import CoreLocation
 import Photos
 
@@ -118,6 +119,36 @@ final class DemoAsset: PHAsset, @unchecked Sendable {
         }
         drawCast(c, L, H)
         return c.makeImage()
+    }
+
+    /// A small made-up video: the landscape goes by. Without it, there would be nothing to play or to trim in the demo.
+    func movie() async throws -> URL {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString).mov"), seconds = _video ? _duration : 2.8, isTall = _h > _w
+        let (w, h) = isTall ? (360, 480) : _video ? (640, 360) : (480, 360), fps = 15
+        guard let picture = image(max(w, h) * 5 / 4) else { throw CompressionError.message("demo") }
+        let e = try AVAssetWriter(outputURL: f, fileType: .mov)
+        let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h])
+        let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        x.expectsMediaDataInRealTime = false
+        e.add(x)
+        guard e.startWriting() else { throw e.error ?? CompressionError.message("demo") }
+        e.startSession(atSourceTime: .zero)
+        let n = max(2, Int(seconds * Double(fps)))
+        for k in 0..<n {
+            while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            var b: CVPixelBuffer?
+            guard let pool = a.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &b) == kCVReturnSuccess, let b else { continue }
+            CVPixelBufferLockBaseAddress(b, [])
+            if let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                let t = Double(k) / Double(n - 1), L = Double(w) * 1.25, H = Double(h) * 1.25
+                c.draw(picture, in: CGRect(x: -t * (L - Double(w)), y: -(1 - t) * (H - Double(h)), width: L, height: H))
+            }
+            CVPixelBufferUnlockBaseAddress(b, [])
+            a.append(b, withPresentationTime: CMTime(value: Int64(k), timescale: Int32(fps)))
+        }
+        x.markAsFinished()
+        await e.finishWriting()
+        return f
     }
 
     /// The faceprints of the characters: close for the same person, like real ones.

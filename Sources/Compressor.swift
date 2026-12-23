@@ -165,7 +165,7 @@ enum Compressor {
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.size(f.raw)))")) }
         if f.hiddenOriginal > 0 && (!keepsEdit(a, r) || isFrozen) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
-        if let t = r.trim { l.append(a.mediaType == .video ? String(localized: "What you cut: \(Format.seconds(a.duration - t.duration)) of \(Format.seconds(a.duration))") : String(localized: "The part of the motion you cut")) }
+        if let t = r.trim { l.append(a.mediaType == .video ? String(localized: "What you cut: \(Format.seconds(a.duration - t.duration, of: a.duration)) of \(Format.seconds(a.duration, of: a.duration))") : String(localized: "The part of the motion you cut")) }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
         if !PhotosMetadata.canWriteText { l.append(String(localized: "Captions and keywords typed in Photos")) }
@@ -253,6 +253,15 @@ enum Compressor {
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int64) ?? 0
         return Sources(mainFile: f, motion: fa, name: originalName, bytes: bytes)
+    }
+
+    /// The motion of a Live Photo as Photos plays it, in a temporary file.
+    static func motionFile(_ a: PHAsset) async throws -> URL? {
+        let l = PHAssetResource.assetResources(for: a)
+        guard let r = l.first(where: { $0.type == .fullSizePairedVideo }) ?? l.first(where: { $0.type == .pairedVideo }) else { return nil }
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString).mov")
+        do { try await write(r, f) { _ in } } catch { try? FileManager.default.removeItem(at: f); throw error }
+        return f
     }
 
     static func write(_ r: PHAssetResource, _ f: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws {
@@ -586,15 +595,16 @@ enum Compressor {
                              onProgress: @escaping @Sendable (Double) -> Void, isStopped: @escaping @Sendable () -> Bool = { false }) async throws {
         try? FileManager.default.removeItem(at: output)
         let asset = AVURLAsset(url: src)
-        var i = try await videoInfo(src), cut: FrameTable.Cut?
+        var i = try await videoInfo(src)
+        let table = trim == nil ? nil : await FrameTable.read(asset), cut = trim.flatMap { table?.cut($0) }
         if let trim {
-            guard let table = await FrameTable.read(asset) else { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
-            cut = table.cut(trim)
-            if let t = await Trim.stillTime(asset), t < cut!.range.start.seconds - 0.01 || t >= cut!.range.end.seconds {
+            guard let table, let r = cut?.range else { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
+            if let t = await Trim.stillTime(asset), t < r.start.seconds - 0.01 || t >= r.end.seconds {
                 throw CompressionError.message(String(localized: "The cut leaves out the moment the photo was taken, so it was left untouched."))
             }
-            i.bitrate *= table.trim(from: trim.start, to: trim.end).share * i.duration / max(0.001, cut!.range.duration.seconds)
-            i.duration = cut!.range.duration.seconds
+            // the bitrate of the part that stays: a quiet moment isn't made heavier than it was
+            i.bitrate *= table.trim(from: trim.start, to: trim.end).share * i.duration / max(0.001, r.duration.seconds)
+            i.duration = r.duration.seconds
         }
         let isSameQuality = q >= 100, copiesFrames = isSameQuality && cut?.isClean == true
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CompressionError.message(String(localized: "This video can't be read.")) }
@@ -751,11 +761,12 @@ enum Compressor {
         for o in [videoOutput, audioOutput].compactMap({ $0 }) + passthrough.map(\.0) where cut != nil && o.outputSettings == nil {
             if let m = try await o.track.load(.segments).first(where: { !$0.isEmpty })?.timeMapping { shifts[ObjectIdentifier(o)] = m.target.start - m.source.start }
         }
+        let shift = shifts
         /// The next samples to write: all of them, or only those of the part that stays.
         @Sendable func pull(_ o: AVAssetReaderTrackOutput) -> [CMSampleBuffer]? {
             while let b = o.copyNextSampleBuffer() {
                 guard let cut else { return [b] }
-                let l = cut.pieces(b, of: o.track.mediaType, shift: shifts[ObjectIdentifier(o)] ?? .zero)
+                let l = cut.pieces(b, of: o.track.mediaType, shift: shift[ObjectIdentifier(o)] ?? .zero)
                 if !l.isEmpty { return l }
             }
             return nil

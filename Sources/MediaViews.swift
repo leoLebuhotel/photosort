@@ -172,7 +172,7 @@ struct ICloudProgress: View {
 
 // MARK: - Video
 
-/// Plays a video: starts by itself, muted, in a loop, with a bar to move through it.
+/// Plays a video: starts by itself, muted, in a loop, with a bar to move through it. Or the motion of a Live Photo, once asked.
 @MainActor
 @Observable
 final class VideoPlayback {
@@ -182,6 +182,12 @@ final class VideoPlayback {
     var elapsed: Double = 0
     var isPaused = false
     var isMuted = true { didSet { player?.isMuted = isMuted } }
+    /// Only this part plays.
+    var trim: Trim? { didSet { if trim != oldValue { limit() } } }
+    /// A handle is being moved: the picture under it is shown, still.
+    private(set) var isScrubbing = false
+    /// The motion of a Live Photo waits to be asked: until then, the photo stays on screen.
+    private let waits: Bool
     /// The view that shows the video. The previous one is still leaving when the next one is already there: it must not stop anything.
     private(set) var viewID: UUID?
     @ObservationIgnored private var key = ""
@@ -191,14 +197,20 @@ final class VideoPlayback {
     @ObservationIgnored private var upcoming: Set<String> = []
     @ObservationIgnored private var loopObserver: NSObjectProtocol?
     @ObservationIgnored private var timeObserver: Any?
+    /// The motion of Live Photos, and made-up videos: files of our own, deleted once they are no longer needed.
+    @ObservationIgnored private var files: [String: Task<URL?, Never>] = [:]
+    @ObservationIgnored private var wantedTime: Double?
+    @ObservationIgnored private var isSeeking = false
+
+    init(waits: Bool = false) { self.waits = waits }
 
     /// Changes if the video is edited.
     static func key(_ a: PHAsset) -> String { "\(a.localIdentifier)|\(a.modificationDate?.timeIntervalSince1970 ?? 0)" }
 
-    func load(_ a: PHAsset, viewID v: UUID) {
+    func load(_ a: PHAsset, viewID v: UUID, trim t: Trim? = nil) {
         stop()
-        viewID = v; key = Self.key(a)
-        duration = a.duration; elapsed = 0; isPaused = false
+        viewID = v; key = Self.key(a); trim = t
+        duration = a.duration; elapsed = 0; isPaused = waits
         if let l = readyPlayers.first(where: { $0.key == key })?.player, l.currentItem?.status != .failed { play(l, duration: a.duration) } else { requestItem(a) }
         dropStale()
     }
@@ -212,7 +224,18 @@ final class VideoPlayback {
 
     private func requestItem(_ a: PHAsset) {
         let k = Self.key(a), d = a.duration
-        guard requests[k] == nil, !(a is DemoAsset) else { return }
+        if a is DemoAsset || a.mediaType == .image {
+            guard files[k] == nil else { return }
+            let t = Task<URL?, Never> { if let d = a as? DemoAsset { try? await d.movie() } else { try? await Compressor.motionFile(a) } }
+            files[k] = t
+            Task {
+                guard let f = await t.value, files[k] != nil else { files[k] = nil; return }
+                let l = AVURLAsset(url: f), d = (try? await l.load(.duration).seconds) ?? 0
+                if files[k] != nil { receive(AVPlayerItem(asset: l), k, duration: d) }
+            }
+            return
+        }
+        guard requests[k] == nil else { return }
         let o = PHVideoRequestOptions()
         o.isNetworkAccessAllowed = true
         o.deliveryMode = .automatic
@@ -225,6 +248,7 @@ final class VideoPlayback {
         if key == k { progress = nil }
         guard let item, key == k || upcoming.contains(k) else { return }
         let l = AVPlayer(playerItem: item)
+        for x in readyPlayers.filter({ $0.key != k }).dropLast(5) { forget(x.key) }
         readyPlayers = readyPlayers.filter { $0.key != k }.suffix(5) + [(k, l)]
         if key == k { play(l, duration: d) }
     }
@@ -234,25 +258,46 @@ final class VideoPlayback {
         for (k, id) in requests where k != key && !upcoming.contains(k) { PHImageManager.default().cancelImageRequest(id); requests[k] = nil }
     }
 
+    /// Deletes a file of our own, even if it is still on its way.
+    private func forget(_ k: String) {
+        guard let t = files.removeValue(forKey: k) else { return }
+        Task.detached { if let f = await t.value { try? FileManager.default.removeItem(at: f) } }
+    }
+
     func play(_ item: AVPlayerItem, duration d: Double) { play(AVPlayer(playerItem: item), duration: d) }
 
     /// From the beginning, or from where it stopped.
     private func play(_ l: AVPlayer, duration d: Double) {
-        let item = l.currentItem, here = l.currentTime().seconds, isFinished = here > d - 0.2
-        if isFinished { l.seek(to: .zero) }
+        let item = l.currentItem, here = l.currentTime().seconds, start = trim?.start ?? 0, isOutside = here > (trim?.end ?? d) - 0.2 || here < start - 0.01
+        if isOutside { l.seek(to: Self.time(start), toleranceBefore: .zero, toleranceAfter: .zero) }
         l.isMuted = isMuted
         l.preventsDisplaySleepDuringVideoPlayback = false
-        loopObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak l] _ in
-            l?.seek(to: .zero); l?.play()
+        // the end of what is kept, or of the video
+        loopObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self, weak l] _ in
+            MainActor.assumeIsolated {
+                l?.seek(to: Self.time(self?.trim?.start ?? 0), toleranceBefore: .zero, toleranceAfter: .zero)
+                if self?.isScrubbing != true, self?.isPaused != true { l?.play() }
+            }
         }
         timeObserver = l.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { if self?.isPaused == false { self?.elapsed = t.seconds } }
+            MainActor.assumeIsolated { if let self, !self.isPaused, !self.isScrubbing { self.elapsed = t.seconds } }
         }
         duration = d
-        elapsed = isFinished ? 0 : here
-        isPaused = false
+        elapsed = isOutside ? start : here
+        isPaused = waits
         player = l
-        l.play()
+        limit()
+        if !isPaused { l.play() }
+    }
+
+    private static func time(_ t: Double) -> CMTime { CMTime(seconds: t, preferredTimescale: 600) }
+
+    /// The player stops at the end of the part that is kept, then starts it again.
+    private func limit() {
+        guard let player else { return }
+        player.currentItem?.forwardPlaybackEndTime = trim.map { Self.time($0.end) } ?? .invalid
+        let start = trim?.start ?? 0
+        if !isScrubbing, elapsed < start - 0.01 || elapsed > (trim?.end ?? duration) { seek(start) }
     }
 
     func togglePlay() {
@@ -261,9 +306,41 @@ final class VideoPlayback {
         isPaused ? player.pause() : player.play()
     }
 
+    /// L held down: what is kept plays from its start, then the photo comes back.
+    func watch(_ on: Bool, sound: Bool) {
+        guard let player else { return }
+        player.isMuted = on ? !sound : isMuted
+        if on { seek(trim?.start ?? 0); isPaused = false; player.play() } else { isPaused = true; player.pause() }
+    }
+
     func seek(_ t: Double) {
         elapsed = t
-        player?.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player?.seek(to: Self.time(t), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// Shows this moment while a handle moves. The next picture is only asked for once the last one is there: the picture keeps up.
+    func scrub(_ t: Double) {
+        guard let player else { return }
+        if !isScrubbing { isScrubbing = true; player.pause() }
+        elapsed = t
+        wantedTime = t
+        catchUp(player)
+    }
+
+    private func catchUp(_ l: AVPlayer) {
+        guard !isSeeking, let t = wantedTime else { return }
+        wantedTime = nil; isSeeking = true
+        l.seek(to: Self.time(t), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.isSeeking = false; self?.catchUp(l) }
+        }
+    }
+
+    /// The handle is released: what is kept plays from its start.
+    func endScrub(fromStart: Bool = true) {
+        guard isScrubbing else { return }
+        isScrubbing = false; wantedTime = nil
+        if fromStart { seek(trim?.start ?? 0); isPaused = false }
+        if !isPaused { player?.play() }
     }
 
     func stop() {
@@ -271,18 +348,20 @@ final class VideoPlayback {
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         if let loopObserver { NotificationCenter.default.removeObserver(loopObserver) }
         timeObserver = nil; loopObserver = nil; player = nil; progress = nil; viewID = nil; key = ""
+        trim = nil; isScrubbing = false; wantedTime = nil
     }
 
     /// This view is going away: stop, unless another one has already taken over.
     func leave(_ v: UUID) { if viewID == v { stop(); dropStale() } }
 
     /// Leaving the page: nothing left to play or to wait for.
-    func close() { stop(); upcoming = []; readyPlayers = []; dropStale() }
+    func close() { stop(); upcoming = []; readyPlayers = []; dropStale(); for k in files.keys { forget(k) } }
 }
 
 struct VideoView: View {
     let asset: PHAsset
     @Bindable var playback: VideoPlayback
+    var trim: Trim? = nil
     @State private var key = UUID()
 
     var body: some View {
@@ -293,7 +372,37 @@ struct VideoView: View {
                 if let p = playback.progress, p < 1 { ICloudProgress(progress: p) }
             }
         }
-        .task(id: asset.localIdentifier) { playback.load(asset, viewID: key) }
+        .task(id: asset.localIdentifier) { playback.load(asset, viewID: key, trim: trim) }
+        .onChange(of: trim) { if playback.viewID == key { playback.trim = trim } }
+        .onDisappear { playback.leave(key) }
+    }
+}
+
+/// The motion of a Live Photo over its picture: hidden until it plays, or a handle of the strip moves.
+struct MotionView: View {
+    let asset: PHAsset
+    @Bindable var playback: VideoPlayback
+    /// Held L, or the pointer on "LIVE".
+    let isWatched: Bool
+    var sound = false
+    var trim: Trim? = nil
+    @State private var key = UUID()
+
+    var body: some View {
+        let isShown = playback.viewID == key && playback.player != nil && (isWatched || !playback.isPaused || playback.isScrubbing)
+        ZStack {
+            if playback.viewID == key, let l = playback.player { VideoLayer(player: l).opacity(isShown ? 1 : 0) }
+            else { LivePhotoView(asset: asset, isPlaying: isWatched, sound: sound).opacity(isWatched ? 1 : 0) }     // still on its way
+        }
+        .allowsHitTesting(false)
+        // not for every photo when sorting fast
+        .task(id: asset.localIdentifier) { try? await Task.sleep(for: .milliseconds(300)); if !Task.isCancelled { playback.load(asset, viewID: key, trim: trim) } }
+        .onChange(of: trim) { if playback.viewID == key { playback.trim = trim } }
+        .onChange(of: isWatched) {
+            guard playback.viewID == key, playback.player != nil else { return }
+            playback.watch(isWatched, sound: sound)
+        }
+        .onChange(of: sound) { if isWatched { playback.player?.isMuted = !sound } }
         .onDisappear { playback.leave(key) }
     }
 }

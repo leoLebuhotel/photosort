@@ -10,6 +10,8 @@ struct CompressionPanel: View {
     let asset: PHAsset
     /// Live Photo: remove the motion, whatever the setting of the picture (L). The sorting page turns it on by default.
     @State var removesMotion = false
+    /// Only this part is kept, whatever the setting of the picture.
+    @State var trim: Trim? = nil
     let onConfirm: (CompressionSetting) -> Void
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +22,8 @@ struct CompressionPanel: View {
     @State private var sources: Compressor.Sources?
     @State private var downloadProgress: Double?
     @State private var errorText: String?
-    @State private var bytes: Int64?              // measured size
+    @State private var bytes: Int64?              // measured size of the picture
+    @State private var correction: Double?        // video: how far from the estimate the preview really was
     @State private var score: Double?
     @State private var isComputing = false
     @State private var before: CGImage?
@@ -31,11 +34,20 @@ struct CompressionPanel: View {
     @State private var style = false               // adjustable Photographic Style, seen in the file
     @State private var cameraMaker: String?           // notes that only the camera maker can read
     @State private var isFrozen = false            // its picture was chosen among the frames of the motion
+    @State private var playback = VideoPlayback()
+    @State private var motion = VideoPlayback(waits: true)
+    @State private var strip = StripContent()
 
     private var video: Bool { asset.mediaType == .video }
     private var sizes: FileSizes { library.sizes(asset) }
     private var presets: [Preset] { Compressor.presets(asset) }
-    private var expectedBytes: Int64 { bytes ?? Compressor.estimate(asset, setting, sizes) }
+    private var canTrim: Bool { Compressor.canTrim(asset, sizes) && (video || !removesMotion) && setting.keptFile == nil }
+    /// Follows the handles of the strip: the picture is measured once, the rest is worked out right away.
+    private var expectedBytes: Int64 {
+        if let bytes { return bytes + (setting.removesMotion == true ? 0 : Int64(Double(sizes.live) * (setting.trim?.share ?? 1))) }
+        return min(sizes.total, Int64(Double(Compressor.estimate(asset, setting, sizes)) * (setting.isUntouched ? 1 : correction ?? 1)))
+    }
+    private var isMeasured: Bool { bytes != nil || correction != nil && !setting.isUntouched }
     /// The style is only given up if it was listed under "Won't be kept".
     private var resolved: CompressionSetting {
         var r = setting
@@ -43,11 +55,14 @@ struct CompressionPanel: View {
         return r
     }
     private var gain: Int64 { sizes.total - expectedBytes }
+    /// A cut is worth it whatever it frees.
+    private var isWorthIt: Bool { setting.trim != nil ? gain > 0 : gain >= sizes.total / 20 }
 
     var body: some View {
         VStack(spacing: 0) {
-            image.frame(height: 380)
+            image.frame(height: canTrim ? 340 : 380)
             VStack(alignment: .leading, spacing: 14) {
+                if canTrim { TrimBar(asset: asset, playback: video ? playback : motion, content: strip, trim: $trim, showsSize: false).frame(maxWidth: .infinity) }
                 optionRow
                 if isCustom { detail }
                 if sizes.live > 0 && setting.keptFile == nil { motionToggle }
@@ -68,7 +83,7 @@ struct CompressionPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(setting.removesMotion == true && setting.isUntouched ? "Make Still" : "Compress") { dismiss(); onConfirm(resolved) }.keyboardShortcut(.defaultAction).disabled(gain < sizes.total / 20)
+                    Button(setting.removesMotion == true && setting.isUntouched ? "Make Still" : setting.isOnlyTrimmed ? "Trim" : "Compress") { dismiss(); onConfirm(resolved) }.keyboardShortcut(.defaultAction).disabled(!isWorthIt)
                 }
             }
             .padding(20)
@@ -78,15 +93,21 @@ struct CompressionPanel: View {
         .onKeyPress(phases: .all, action: handleKey)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in livePress.stop() }
         .onChange(of: removesMotion) { motionChanged() }
+        .onChange(of: trim) {
+            stopSample()
+            // everything is back: there would be nothing left to trim
+            if trim == nil, setting.isOnlyTrimmed, let o = options.dropFirst(video ? 0 : 1).first { select(o) } else { setting = setting.with(trim: trim) }
+        }
         .onAppear {
             DispatchQueue.main.async { focus = true }
-            if let p = video ? presets.first : presets.dropFirst().first ?? presets.first { setting = p.setting.with(removesMotion: removesMotion) }
-            else { setting = CompressionSetting(quality: 70, maxSide: 0).with(removesMotion: removesMotion); isCustom = true }
+            if let p = video ? presets.first : presets.dropFirst().first ?? presets.first { setting = withOptions(p.setting) }
+            else { setting = withOptions(CompressionSetting(quality: 70, maxSide: 0)); isCustom = true }
         }
         .task { if !video { await prepare() } }
-        .task(id: setting) { bytes = nil; score = nil; if video { stopSample() } else { await measure() } }
+        // the handles don't change the picture: it isn't measured again
+        .task(id: setting.with(trim: nil)) { bytes = nil; score = nil; correction = nil; if video { stopSample() } else { await measure() } }
         .onDisappear {
-            stopSample()
+            stopSample(); playback.close(); motion.close()
             livePress.stop()
             if let sources { Compressor.cleanUp(sources) }
             if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
@@ -107,6 +128,7 @@ struct CompressionPanel: View {
             if k.characters.lowercased() == "a" { viewMode = viewMode == .before ? .after : .before }
             else if k.characters.lowercased() == "c" { viewMode = .curtain }
             else if let g = ["r": KeptFile.raw, "j": .jpeg][k.characters.lowercased()], let o = options.first(where: { $0.setting?.keptFile == g }) { select(o) }
+            else if k.key == .space, canTrim { (video ? playback : motion).togglePlay() }
             else if k.characters.lowercased() == "p", video, sample == nil, !isComputing { Task { await makeSample() } }
             else if let n = Int(k.characters), options.indices.contains(n - 1) { select(options[n - 1]) }
             else { return .ignored }
@@ -128,9 +150,11 @@ struct CompressionPanel: View {
                 BeforeAfterView(pair: .videos(a, b, CGSize(width: asset.pixelWidth, height: asset.pixelHeight)), mode: viewMode)
                     .onAppear { for l in [a, b] { l.seek(to: .zero); l.play() } }
             }
+            else if video && canTrim { VideoView(asset: asset, playback: playback, trim: trim).padding(12) }
             else if let before { BeforeAfterView(pair: .images(before, after), mode: after == nil ? .before : viewMode) }
             else { PhotoView(asset: asset).padding(12) }
-            if asset.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: asset, isPlaying: livePress.isPlaying, sound: true).opacity(livePress.isPlaying ? 1 : 0).allowsHitTesting(false) }
+            if canTrim && !video { MotionView(asset: asset, playback: motion, isWatched: livePress.isPlaying, sound: true, trim: trim) }
+            else if asset.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: asset, isPlaying: livePress.isPlaying, sound: true).opacity(livePress.isPlaying ? 1 : 0).allowsHitTesting(false) }
             if let t = downloadProgress, t < 1 { ICloudProgress(progress: t) } else if isComputing { ProgressView().padding(14).background(.regularMaterial, in: Circle()) }
         }
         .overlay(alignment: .bottom) {
@@ -154,7 +178,7 @@ struct CompressionPanel: View {
     private struct Option: Identifiable { let title: String, detail: String; var bytes: Int64?; var setting: CompressionSetting?; var id: String { title } }
 
     private var options: [Option] {
-        var l = presets.map { Option(title: $0.title, detail: $0.detail, bytes: Compressor.estimate(asset, $0.setting.with(removesMotion: removesMotion), sizes), setting: $0.setting) }
+        var l = presets.map { Option(title: $0.title, detail: $0.detail, bytes: Compressor.estimate(asset, withOptions($0.setting), sizes), setting: $0.setting) }
         if sizes.raw > 0 && sizes.jpeg > 0 && !asset.hasAdjustments {
             l.append(Option(title: String(localized: "JPEG Only"), detail: String(localized: "Untouched"), bytes: sizes.jpeg, setting: .only(.jpeg)))
             l.append(Option(title: String(localized: "RAW Only"), detail: String(localized: "Untouched"), bytes: sizes.raw, setting: .only(.raw)))
@@ -162,22 +186,30 @@ struct CompressionPanel: View {
         if sizes.live > 0 && sizes.raw == 0 {
             l.append(Option(title: String(localized: "Still Photo"), detail: String(localized: "Picture untouched"), bytes: Compressor.estimate(asset, .still, sizes), setting: .still))
         }
+        if canTrim, let trim { l.append(Option(title: String(localized: "Trim Only"), detail: video ? String(localized: "Same quality") : String(localized: "Picture untouched"), bytes: Compressor.estimate(asset, .trimmed(trim), sizes), setting: Self.onlyTrimmed)) }
         l.append(Option(title: String(localized: "Custom"), detail: String(localized: "Your settings")))
         return l
     }
+
+    /// The setting of the "Trim Only" option: the part itself is added by `withOptions`.
+    private static let onlyTrimmed = CompressionSetting(quality: 100, maxSide: 0, untouched: true)
+
+    /// The setting of an option, with what was chosen apart: the motion, and the part that is kept.
+    private func withOptions(_ r: CompressionSetting) -> CompressionSetting { r.with(removesMotion: removesMotion).with(trim: trim) }
 
     private func isActive(_ o: Option) -> Bool { o.setting.map { !isCustom && matchesCurrent($0) } ?? isCustom }
 
     private func select(_ o: Option) {
         isCustom = o.setting == nil
         if o.setting == .still { removesMotion = true }
-        if let r = o.setting { setting = r.with(removesMotion: removesMotion) } else if setting.isUntouched { setting = CompressionSetting(quality: 70, maxSide: 0).with(removesMotion: removesMotion) }
+        if let r = o.setting { setting = withOptions(r) } else if setting.isUntouched { setting = withOptions(CompressionSetting(quality: 70, maxSide: 0)) }
         focus = true
     }
 
     /// The motion is back: a "still" photo would have nothing left to lighten, so go back to the recommended setting.
     private func motionChanged() {
-        if !removesMotion, setting.untouched == true, let o = options.dropFirst().first { select(o) } else { setting = setting.with(removesMotion: removesMotion) }
+        // removed: nothing left to trim, and a photo that was only trimmed becomes a still one
+        if !removesMotion, setting.untouched == true, let o = options.dropFirst().first { select(o) } else { setting = withOptions(setting) }
     }
 
     private var motionToggle: some View {
@@ -235,11 +267,12 @@ struct CompressionPanel: View {
         HStack(spacing: 8) {
             Text(Format.size(sizes.total)).foregroundStyle(.secondary)
             Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityLabel("becomes")
-            Text((bytes == nil ? "≈ " : "") + Format.size(expectedBytes)).fontWeight(.semibold)
+            Text((isMeasured ? "" : "≈ ") + Format.size(expectedBytes)).fontWeight(.semibold)
             if sizes.total > 0 && gain > 0 { Text("−\(Int((Double(gain) / Double(sizes.total) * 100).rounded())) %").foregroundStyle(.green) }
             Spacer()
             if let errorText { Label(errorText, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(2) }
-            else if gain < sizes.total / 20 { Text("Already small: nothing to gain").foregroundStyle(.secondary) }
+            else if !isWorthIt { Text("Already small: nothing to gain").foregroundStyle(.secondary) }
+            else if video && setting.isOnlyTrimmed { Text("Same quality") }
             else if setting.keptFile != nil || setting.isUntouched { Text("Picture unchanged") }
             else if video { Text(sample == nil ? "Preview to compare" : "Compare before and after").foregroundStyle(.secondary) }
             else if let score {
@@ -274,7 +307,7 @@ struct CompressionPanel: View {
         guard !setting.isUntouched, setting.keptFile == nil, let before else { return }
         try? await Task.sleep(for: .milliseconds(300))      // wait until the slider stops
         if Task.isCancelled { return }
-        let r = setting, s = sources, live = r.removesMotion == true ? 0 : sizes.live
+        let r = setting, s = sources
         isComputing = true
         defer { if !Task.isCancelled { isComputing = false } }
         let f = Compressor.folder.appendingPathComponent("preview-\(UUID().uuidString).heic")
@@ -296,7 +329,7 @@ struct CompressionPanel: View {
             if Task.isCancelled { try? FileManager.default.removeItem(at: f); return }
             if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
             temporaryFile = f
-            bytes = s == nil || Compressor.keepsEdit(asset, r) ? nil : o + live        // edit kept: two pictures, the size remains an estimate
+            bytes = s == nil || Compressor.keepsEdit(asset, r) ? nil : o        // edit kept: two pictures, the size remains an estimate
             after = im
             score = n
             errorText = nil
@@ -316,19 +349,23 @@ struct CompressionPanel: View {
                 downloadProgress = nil
                 sources = s
             }
-            let i = try await Compressor.videoInfo(s.mainFile), L = min(3, i.duration), r = setting
-            let range = CMTimeRange(start: CMTime(seconds: max(0, i.duration / 2 - L / 2), preferredTimescale: 600), duration: CMTime(seconds: L, preferredTimescale: 600))
+            var i = try await Compressor.videoInfo(s.mainFile)
+            let r = setting, a = r.trim?.start ?? 0, b = min(i.duration, r.trim?.end ?? i.duration), L = min(3, b - a)
+            let range = CMTimeRange(start: CMTime(seconds: max(0, (a + b) / 2 - L / 2), preferredTimescale: 600), duration: CMTime(seconds: L, preferredTimescale: 600))
             let f = Compressor.folder.appendingPathComponent("preview-\(UUID().uuidString).mov")
             try await Compressor.encodeVideo(s.mainFile, q: r.quality, maxSide: r.maxSide, output: f, excerpt: range, onProgress: { _ in })
             guard r == setting else { try? FileManager.default.removeItem(at: f); return }
             let real = Double(CompressionJob.bytes(f)) / L, targetRate = Compressor.bitrate(i, r.quality, r.maxSide) * 125
-            bytes = min(sizes.total, Int64((targetRate * 1.03 * min(3, max(0.3, real / targetRate)) + (i.sound ? 160 * 125 : 0)) * i.duration))
+            // the same correction applies to the rest, however long the part that is kept
+            let sound = i.sound ? 160 * 125.0 : 0
+            i.duration = b - a
+            correction = (targetRate * 1.03 * min(3, max(0.3, real / targetRate)) + sound) * i.duration / Double(max(1, Compressor.estimate(asset, r, sizes)))
             if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
             temporaryFile = f
-            let a = VideoPlayback(), b = VideoPlayback()
-            let ia = AVPlayerItem(asset: await AVMutableComposition.segment(s.mainFile, range) ?? AVURLAsset(url: s.mainFile))
-            a.play(ia, duration: L); b.play(AVPlayerItem(url: f), duration: L)
-            sample = (a, b)
+            let before = VideoPlayback(), after = VideoPlayback()
+            let item = AVPlayerItem(asset: await AVMutableComposition.segment(s.mainFile, range) ?? AVURLAsset(url: s.mainFile))
+            before.play(item, duration: L); after.play(AVPlayerItem(url: f), duration: L)
+            sample = (before, after)
         } catch {
             downloadProgress = nil
             errorText = error.localizedDescription

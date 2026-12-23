@@ -13,7 +13,9 @@ struct SimilarDraft {
     private(set) var stills: Set<String>             // Live Photos whose motion is removed, kept or compressed
     /// Among them, those whose motion only goes away because they are compressed: any other choice brings it back.
     private var byCompression: Set<String> = []
-    private var undoStack: [(choices: [String: Decision], stills: Set<String>, byCompression: Set<String>, openID: String?)] = []
+    /// The part that is kept of a Live Photo's motion, kept or compressed.
+    var trims: [String: Trim]
+    private var undoStack: [(choices: [String: Decision], stills: Set<String>, byCompression: Set<String>, trims: [String: Trim], openID: String?)] = []
     var openID: String? {                  // the photo open in full; nil: the grid
         didSet { if let openID { lastOpened = openID } else { gridSeen = true } }
     }
@@ -26,7 +28,7 @@ struct SimilarDraft {
     var isPristine: Bool { !gridSeen && !canUndo }
 
     /// Everything is kept at first, except what already has a choice.
-    init(mainID: String, ids: [String], grid: Bool = false, duplicates: Bool = false, best: String? = nil, previous: [String: Decision] = [:], stills: Set<String> = []) {
+    init(mainID: String, ids: [String], grid: Bool = false, duplicates: Bool = false, best: String? = nil, previous: [String: Decision] = [:], stills: Set<String> = [], trims: [String: Trim] = [:]) {
         self.mainID = mainID
         self.ids = [mainID] + ids.filter { $0 != mainID }
         self.duplicates = duplicates
@@ -34,6 +36,7 @@ struct SimilarDraft {
         self.previous = previous
         choices = [:]
         self.stills = stills
+        self.trims = trims
         openID = grid ? nil : mainID
         gridSeen = grid
         for id in self.ids { store(id, previous[id] ?? Decision(choice: .keep)) }
@@ -43,15 +46,16 @@ struct SimilarDraft {
     var canUndo: Bool { !undoStack.isEmpty }
 
     mutating func mark(_ id: String, _ c: Choice, setting: CompressionSetting? = nil) {
-        undoStack.append((choices, stills, byCompression, openID))
+        undoStack.append((choices, stills, byCompression, trims, openID))
         if c != .compress { restoreMotion(id) }
         store(id, Decision(choice: c, setting: setting))
     }
 
-    /// A photo made still, with its picture untouched, is a photo kept without its motion.
+    /// A photo made still, with its picture untouched, is a photo kept without its motion; one that is only trimmed is kept too.
     private mutating func store(_ id: String, _ d: Decision) {
-        choices[id] = d.setting == .still ? Decision(choice: .keep) : d
+        choices[id] = d.setting == .still || d.setting?.isOnlyTrimmed == true ? Decision(choice: .keep) : d
         guard d.choice == .compress, let r = d.setting, r.keptFile == nil else { return }
+        if r.removesMotion != true { trims[id] = r.trim }
         if r.removesMotion != true { stills.remove(id); byCompression.remove(id) }
         else if stills.insert(id).inserted, d.setting != .still { byCompression.insert(id) }
     }
@@ -60,7 +64,7 @@ struct SimilarDraft {
 
     /// Removes the motion of a Live Photo, or puts it back, whatever the choice for the picture.
     mutating func toggleStill(_ id: String) {
-        undoStack.append((choices, stills, byCompression, openID))
+        undoStack.append((choices, stills, byCompression, trims, openID))
         byCompression.remove(id)
         if stills.remove(id) == nil { stills.insert(id) }
     }
@@ -70,18 +74,18 @@ struct SimilarDraft {
         let d = choices[id] ?? Decision(choice: .keep)
         switch d.choice {
         case .delete: return d
-        case .keep: return stills.contains(id) ? Decision(choice: .compress, setting: .still) : d
-        case .compress: return stills.contains(id) ? Decision(choice: .compress, setting: (d.setting ?? CompressionSetting(quality: 60, maxSide: 0)).with(removesMotion: true)) : Decision(choice: .compress, setting: d.setting?.with(removesMotion: false))
+        case .keep: return stills.contains(id) ? Decision(choice: .compress, setting: .still) : trims[id].map { Decision(choice: .compress, setting: .trimmed($0)) } ?? d
+        case .compress: return stills.contains(id) ? Decision(choice: .compress, setting: (d.setting ?? CompressionSetting(quality: 60, maxSide: 0)).with(removesMotion: true)) : Decision(choice: .compress, setting: d.setting?.with(removesMotion: false).with(trim: trims[id]))
         }
     }
 
     /// Keeping everything leaves what was to be compressed as it was.
     mutating func markAll(_ c: Choice) {
-        undoStack.append((choices, stills, byCompression, openID))
+        undoStack.append((choices, stills, byCompression, trims, openID))
         for id in ids where choice(id) != c && !(c == .keep && choice(id) == .compress) { if c != .compress { restoreMotion(id) }; choices[id] = Decision(choice: c) }
     }
 
-    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, byCompression, openID) = a } }
+    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, byCompression, trims, openID) = a } }
 
     /// The next photo; after the last one, the grid.
     mutating func advance() {

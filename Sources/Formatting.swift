@@ -39,8 +39,10 @@ enum Format {
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
 
-    /// The length of a part of a video: to the tenth of a second when it is short.
-    static func seconds(_ s: TimeInterval) -> String { s < 9.95 ? max(0, s).formatted(.number.precision(.fractionLength(1)).locale(locale)) + " s" : duration(s) }
+    /// A moment or a length in a video: to the tenth of a second when the whole is short.
+    static func seconds(_ s: TimeInterval, of whole: TimeInterval) -> String {
+        whole < 9.95 ? max(0, s).formatted(.number.precision(.fractionLength(1)).locale(locale)) + "\u{202F}s" : duration(s)
+    }
 
     /// Time left, in words.
     static func timeLeft(_ s: TimeInterval?) -> String {

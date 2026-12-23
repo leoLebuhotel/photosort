@@ -42,8 +42,11 @@ struct SortPage: View {
     @State private var hoversLive = false              // pointer on "LIVE": the motion plays, without sound
     @State private var livePress = LivePress()             // L held down: it plays, with sound
     @State private var stills: Set<String> = []         // Live Photos whose motion is removed, whatever the choice that follows
+    @State private var trims: [String: Trim] = [:]      // the part that is kept of a video, or of a Live Photo's motion, whatever the choice that follows
     @State private var message: String?
     @State private var playback = VideoPlayback()
+    @State private var motion = VideoPlayback(waits: true)
+    @State private var strip = StripContent()
     @State private var key = UUID()
     @State private var session = Session()
     @State private var pause = false
@@ -104,7 +107,7 @@ struct SortPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in livePress.stop() }
         .onChange(of: livePress.isPlaying) { if livePress.isPlaying && (zoom || compared != nil) { closeOverlay() } }
         .sheet(item: $compression, onDismiss: { focus = true }) { a in
-            CompressionPanel(asset: a, removesMotion: compressesStill(a)) { r in choose(.compress, setting: r, on: a) }
+            CompressionPanel(asset: a, removesMotion: compressesStill(a), trim: trim(a)) { r in choose(.compress, setting: r, on: a) }
         }
         .sheet(item: $album, onDismiss: { focus = true }) { a in AlbumPicker(asset: a) { showMessage($0) } }
         .onAppear {
@@ -112,7 +115,7 @@ struct SortPage: View {
             if !isReady { prepare() }
             DispatchQueue.main.async { focus = true }
         }
-        .onDisappear { leaveDraft(); nav.disconnect(key); Images.stopPreloading(); playback.close() }
+        .onDisappear { leaveDraft(); nav.disconnect(key); Images.stopPreloading(); playback.close(); motion.close() }
         .onChange(of: nav.filter) { if suggestion == nil { prepare() } }
         .onChange(of: library.l.allIDs.count) { mergeNew() }
         .onChange(of: library.undone.n) { returnTo(library.undone.ids) }
@@ -138,7 +141,7 @@ struct SortPage: View {
                 card(a)
             }
             ForEach(leaving) { p in
-                LeavingPhoto(asset: p.asset, direction: p.direction) { leaving.removeAll { $0.id == p.id } }.padding(margins).allowsHitTesting(false)
+                LeavingPhoto(asset: p.asset, direction: p.direction) { leaving.removeAll { $0.id == p.id } }.padding(margins(p.asset)).allowsHitTesting(false)
             }
         }
         .overlay(alignment: .bottom) { controls(a).padding(.bottom, 16).padding(.horizontal, 16) }
@@ -153,14 +156,19 @@ struct SortPage: View {
 
     private let margins = EdgeInsets(top: 50, leading: 24, bottom: 96, trailing: 24)       // room for the details above, and the buttons below
 
+    /// Room for the strip too, when there is one. A Live Photo keeps it with or without its motion: the photo doesn't move when L is pressed.
+    private func margins(_ a: PHAsset) -> EdgeInsets { var m = margins; if canTrim(a) { m.bottom = 134 }; return m }
+
     private func card(_ a: PHAsset) -> some View {
         GeometryReader { g in
             let t = photoFrame(a, g.size)
             ZStack {
-                if a.mediaType == .video { VideoView(asset: a, playback: playback) }
+                if a.mediaType == .video { VideoView(asset: a, playback: playback, trim: trim(a)) }
                 else {
                     PhotoView(asset: a)
-                    if a.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: a, isPlaying: hoversLive || livePress.isPlaying, sound: livePress.isPlaying).opacity(hoversLive || livePress.isPlaying ? 1 : 0).allowsHitTesting(false) }
+                    let isWatched = hoversLive || livePress.isPlaying
+                    if canTrim(a) && !isStill(a) { MotionView(asset: a, playback: motion, isWatched: isWatched, sound: livePress.isPlaying, trim: trim(a)) }
+                    else if a.mediaSubtypes.contains(.photoLive) { LivePhotoView(asset: a, isPlaying: isWatched, sound: livePress.isPlaying).opacity(isWatched ? 1 : 0).allowsHitTesting(false) }
                 }
             }
             .frame(width: t.width, height: t.height)
@@ -176,7 +184,7 @@ struct SortPage: View {
             .simultaneousGesture(MagnifyGesture().onEnded { if $0.magnification > 1.15 { zoomIn($0.startAnchor.point) } })
             .position(x: g.size.width / 2, y: g.size.height / 2)
         }
-        .padding(margins)
+        .padding(margins(a))
         .background { TwoFingerSwipe { x, finished in twoFingerDrag(x, finished) } }
         .id(a.localIdentifier)
     }
@@ -207,7 +215,10 @@ struct SortPage: View {
 
     private func controls(_ a: PHAsset) -> some View {
         VStack(spacing: 10) {
-            if a.mediaType == .video && compared == nil { VideoControls(playback: playback) }
+            if compared == nil && !zoom {
+                if canTrim(a) { if !isStill(a) { TrimBar(asset: a, playback: a.mediaType == .video ? playback : motion, content: strip, trim: trimBinding(a)) } }
+                else if a.mediaType == .video { VideoControls(playback: playback) }
+            }
             if let draft { draftStrip(draft) } else if !similarPhotos(a).isEmpty && !zoom { similarStrip(a) }
             if isStill(a), !zoom, compared == nil, let s = stillSizes(a) { stillSummary(a, s) }
             // narrow window: the date goes first
@@ -262,8 +273,21 @@ struct SortPage: View {
     /// When compressing, the motion goes away unless the person put it back.
     private func compressesStill(_ a: PHAsset) -> Bool {
         if isStill(a) { return true }
+        if trim(a) != nil { return false }                                                              // trimming the motion is keeping it
         if let r = draft?.choices[a.localIdentifier]?.setting, r.keptFile == nil { return false }       // already compressed in the group, with its motion
         return library.sizes(a).live > 0
+    }
+
+    // MARK: - Trimming
+
+    private func canTrim(_ a: PHAsset) -> Bool { Compressor.canTrim(a, library.sizes(a)) && !library.isProtected(a.localIdentifier) }
+
+    private func trim(_ a: PHAsset) -> Trim? { (draft?.trims ?? trims)[a.localIdentifier] }
+
+    /// Nothing is saved before the choice that follows: keep, or compress.
+    private func trimBinding(_ a: PHAsset) -> Binding<Trim?> {
+        let id = a.localIdentifier
+        return Binding(get: { (draft?.trims ?? trims)[id] }, set: { if draft != nil { draft?.trims[id] = $0 } else { trims[id] = $0 } })
     }
 
     /// What removing the motion frees, and what is left.
@@ -300,7 +324,7 @@ struct SortPage: View {
         else { showMessage(String(localized: "The motion will be removed, the picture stays")) }
     }
 
-    private func silenceMotion() { livePress.stop(); hoversLive = false }
+    private func silenceMotion() { livePress.stop(); hoversLive = false; if !motion.isPaused { motion.togglePlay() } }
 
     private func similarPhotos(_ a: PHAsset) -> [PHAsset] {
         let id = a.localIdentifier
@@ -404,7 +428,7 @@ struct SortPage: View {
         closeOverlay()
         hovered = nil
         Images.preload([a] + s, pixels: grid ? 1024 : 2048)
-        draft = SimilarDraft(mainID: id, ids: s.map(\.localIdentifier), grid: grid, duplicates: double != nil, best: g?.best, previous: library.decisions, stills: stills)
+        draft = SimilarDraft(mainID: id, ids: s.map(\.localIdentifier), grid: grid, duplicates: double != nil, best: g?.best, previous: library.decisions, stills: stills, trims: trims)
         nav.undoDraft = { undo() }
     }
 
@@ -610,7 +634,7 @@ struct SortPage: View {
         case .info: nav.showsInfo.toggle()
         case .live: toggleMotion(c)
         case .playPause: playback.togglePlay()
-        case .sound: playback.isMuted.toggle()
+        case .sound: if c.mediaType == .video { playback.isMuted.toggle() } else { motion.isMuted.toggle() }
         }
     }
 
@@ -644,9 +668,11 @@ struct SortPage: View {
         let reason: Reason? = c != .delete ? nil : similarPhotos(a).contains { library.choice($0) != .delete } ? .similar : suggestion
         // without motion: if kept, the picture stays untouched; if compressed, the panel already took it into account
         let isStill = c == .keep && stills.contains(id)
+        // trimmed, then kept: only what was cut goes away
+        let kept: CompressionSetting? = isStill ? .still : c == .keep ? trims[id].map { .trimmed($0) } : nil
         // the motion put back in the panel; removed there, it only goes with the compression: undo, then Keep, keeps it
-        if c == .compress, let r = setting, r.keptFile == nil, r.removesMotion != true { stills.remove(id) }
-        let d = Decision(choice: isStill ? .compress : c, setting: isStill ? .still : setting, reason: reason)
+        if c == .compress, let r = setting, r.keptFile == nil, r.removesMotion != true { stills.remove(id); trims[id] = r.trim }
+        let d = Decision(choice: kept != nil ? .compress : c, setting: kept ?? setting, reason: reason)
         library.decide(id, d)
         tally(a, d)
         advance()

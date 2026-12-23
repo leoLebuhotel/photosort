@@ -236,6 +236,11 @@ private struct CompressionRow: View {
     }
 
     private func describe(_ r: CompressionSetting) -> String {
+        if let t = r.trim {
+            let whole = asset.mediaType == .video ? asset.duration : t.end, a = Format.seconds(t.start, of: whole), b = Format.seconds(t.end, of: whole)
+            let part = asset.mediaType == .video ? String(localized: "Trimmed: \(a) to \(b)") : String(localized: "Motion trimmed: \(a) to \(b)")
+            return part + " · " + (!r.isUntouched ? describe(r.with(trim: nil)) : asset.mediaType == .video ? String(localized: "same quality") : String(localized: "picture unchanged"))
+        }
         if let g = r.keptFile { return g == .jpeg ? String(localized: "Keep the JPEG, untouched") : String(localized: "Keep the RAW, untouched") }
         if r.isUntouched { return r.removesMotion == true ? String(localized: "Turn into a still photo, picture unchanged") : String(localized: "Remove the hidden original, picture unchanged") }
         let q = String(localized: "Quality \(r.quality)")
