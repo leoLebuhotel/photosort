@@ -1,234 +1,240 @@
-// Photo Sort : trier sa photothèque Apple Photos au clavier ou en glissant, à gauche pour jeter, à droite pour garder,
-// vers le bas pour compresser. Une barre latérale, comme dans Photos ; toutes les actions sont aussi dans les menus.
+// Photo Sort: sort an Apple Photos library with the keyboard or by dragging: left to delete, right to keep,
+// down to compress. A sidebar, as in Photos; every action is also in the menus.
 import Photos
 import SwiftUI
 
 @main
 struct PhotoSortApp: App {
-    @State private var biblio = Bibliotheque()
-    @State private var analyse = Analyse()
-    @State private var atelier = Atelier()
-    @State private var personnes = Personnes()
-    @State private var nav = Navigation()
+    @State private var library: Library
+    @State private var analysis = Analysis()
+    @State private var job = CompressionJob()
+    @State private var people = People()
+    @State private var nav: Navigation
+
+    init() {
+        Upgrade.settings()          // before anything reads them
+        _library = State(initialValue: Library())
+        _nav = State(initialValue: Navigation())
+    }
 
     var body: some Scene {
-        Window("Photo Sort", id: "principale") {
-            Racine()
-                .environment(biblio).environment(analyse).environment(atelier).environment(personnes).environment(nav)
+        Window("Photo Sort", id: "main") {
+            RootView()
+                .environment(library).environment(analysis).environment(job).environment(people).environment(nav)
                 .frame(minWidth: 860, minHeight: 580)
         }
         .defaultSize(width: 1240, height: 820)
         .windowToolbarStyle(.unified)
-        .commands { Menus(biblio: biblio, nav: nav, analyse: analyse) }
+        .commands { AppMenus(library: library, nav: nav, analysis: analysis) }
 
         Settings {
-            Reglages().environment(biblio).environment(analyse).environment(personnes).environment(nav)
+            SettingsView().environment(library).environment(analysis).environment(people).environment(nav)
         }
     }
 }
 
-/// Ce que l'on peut faire sur la photo affichée : au clavier, à la souris, dans les menus.
+/// What can be done with the photo on screen: with the keyboard, the mouse or the menus.
 enum Action: String, CaseIterable, Identifiable {
-    case jeter, garder, compresser, raw, jpeg, favori, album, zoom, comparer, semblables, infos, live, lecture, son, grille
+    case delete, keep, compress, raw, jpeg, favorite, album, zoom, compare, similar, info, live, playPause, sound, grid
     var id: String { rawValue }
 
-    /// Celles dont on peut changer la touche dans les réglages (les flèches ne changent pas).
-    /// La grille est en dernier : si quelqu'un a déjà mis G ailleurs, sa touche garde son action.
-    static let reglables: [Action] = [.raw, .jpeg, .favori, .album, .zoom, .comparer, .semblables, .infos, .live, .son, .grille]
+    /// Those whose key can be changed in the settings (the arrows don't change).
+    /// The grid comes last: if someone already uses G for something else, their key keeps its action.
+    static let customizable: [Action] = [.raw, .jpeg, .favorite, .album, .zoom, .compare, .similar, .info, .live, .sound, .grid]
 
-    var titre: String {
+    var title: String {
         switch self {
-        case .jeter: return String(localized: "Delete")
-        case .garder: return String(localized: "Keep")
-        case .compresser: return String(localized: "Compress")
+        case .delete: return String(localized: "Delete")
+        case .keep: return String(localized: "Keep")
+        case .compress: return String(localized: "Compress")
         case .raw: return String(localized: "Keep Only the RAW")
         case .jpeg: return String(localized: "Keep Only the JPEG")
-        case .favori: return String(localized: "Favorite")
+        case .favorite: return String(localized: "Favorite")
         case .album: return String(localized: "Add to Album")
         case .zoom: return String(localized: "Zoom")
-        case .comparer: return String(localized: "Compare with a Similar Photo")
-        case .semblables: return String(localized: "See Similar Photos Together")
-        case .infos: return String(localized: "Show Info")
+        case .compare: return String(localized: "Compare with a Similar Photo")
+        case .similar: return String(localized: "See Similar Photos Together")
+        case .info: return String(localized: "Show Info")
         case .live: return String(localized: "Remove Live Photo Motion")
-        case .lecture: return String(localized: "Play or Pause")
-        case .son: return String(localized: "Sound")
-        case .grille: return String(localized: "Similar Photos: Grid or One by One")
+        case .playPause: return String(localized: "Play or Pause")
+        case .sound: return String(localized: "Sound")
+        case .grid: return String(localized: "Similar Photos: Grid or One by One")
         }
     }
 
-    var parDefaut: String {
+    var defaultKey: String {
         switch self {
         case .raw: return "r"
         case .jpeg: return "j"
-        case .favori: return "f"
+        case .favorite: return "f"
         case .album: return "a"
         case .zoom: return "z"
-        case .comparer: return "c"
-        case .semblables: return "s"
-        case .infos: return "i"
+        case .compare: return "c"
+        case .similar: return "s"
+        case .info: return "i"
         case .live: return "l"
-        case .son: return "m"
-        case .grille: return "g"
+        case .sound: return "m"
+        case .grid: return "g"
         default: return ""
         }
     }
 
-    var touche: String {
-        get { UserDefaults.standard.string(forKey: "touche." + rawValue) ?? parDefaut }
-        nonmutating set { UserDefaults.standard.set(newValue, forKey: "touche." + rawValue) }
+    var shortcutKey: String {
+        get { UserDefaults.standard.string(forKey: "key." + rawValue) ?? defaultKey }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "key." + rawValue) }
     }
 }
 
-/// Où l'on est dans l'app, et le lien entre les menus et l'écran affiché.
+/// Where the person is in the app, and the link between the menus and the page on screen.
 @MainActor
 @Observable
 final class Navigation {
-    var destination: Destination? = .accueil
-    /// Années dépliées sur l'accueil : on les retrouve en y revenant.
-    var anneesOuvertes: Set<Int>?
-    var filtre: Filtre { didSet { UserDefaults.standard.set(Stockage.json(filtre), forKey: "filtre") } }
-    var infos = false
-    /// Les personnes choisies sur leur page.
-    var gensChoisis: [String] = []
-    /// Posé par l'écran de tri quand une photo est affichée.
-    @ObservationIgnored private var executant: (cle: UUID, f: (Action) -> Void)?
-    private(set) var peutAgir = false
-    /// Posé pendant que l'on choisit parmi des semblables : ⌘Z défait alors ces choix-là, pas ceux d'avant.
-    var annulerBrouillon: (() -> Void)?
+    var destination: Destination? = .home
+    /// Years expanded on the home page: still open when coming back to it.
+    var openYears: Set<Int>?
+    var filter: Filter { didSet { UserDefaults.standard.set(Storage.json(filter), forKey: "filter") } }
+    var showsInfo = false
+    /// The people chosen on their page.
+    var chosenPeople: [String] = []
+    /// Set by the sorting page while a photo is shown.
+    @ObservationIgnored private var handler: (key: UUID, f: (Action) -> Void)?
+    private(set) var canAct = false
+    /// Set while choosing among similar photos: ⌘Z then undoes those choices, not the earlier ones.
+    var undoDraft: (() -> Void)?
 
-    init() { filtre = Stockage.deJson(Filtre.self, UserDefaults.standard.string(forKey: "filtre")) ?? Filtre() }
+    init() { filter = Storage.fromJSON(Filter.self, UserDefaults.standard.string(forKey: "filter")) ?? Filter() }
 
-    func brancher(_ cle: UUID, _ f: @escaping (Action) -> Void) { executant = (cle, f); peutAgir = true }
-    func debrancher(_ cle: UUID) { if executant?.cle == cle { executant = nil; peutAgir = false } }
-    func faire(_ a: Action) { executant?.f(a) }
+    func connect(_ key: UUID, _ f: @escaping (Action) -> Void) { handler = (key, f); canAct = true }
+    func disconnect(_ key: UUID) { if handler?.key == key { handler = nil; canAct = false } }
+    func perform(_ a: Action) { handler?.f(a) }
 }
 
-struct Menus: Commands {
-    let biblio: Bibliotheque
+struct AppMenus: Commands {
+    let library: Library
     let nav: Navigation
-    let analyse: Analyse
+    let analysis: Analysis
 
     var body: some Commands {
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { annuler { if let f = nav.annulerBrouillon { f() } else { biblio.annuler() } } texte: { $0.undo() } }.keyboardShortcut("z").disabled(nav.annulerBrouillon == nil && !biblio.peutAnnuler)
-            Button("Redo") { annuler { biblio.refaire() } texte: { $0.redo() } }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(nav.annulerBrouillon != nil || !biblio.peutRefaire)
+            Button("Undo") { undo { if let f = nav.undoDraft { f() } else { library.undo() } } text: { $0.undo() } }.keyboardShortcut("z").disabled(nav.undoDraft == nil && !library.canUndo)
+            Button("Redo") { undo { library.redo() } text: { $0.redo() } }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(nav.undoDraft != nil || !library.canRedo)
         }
         SidebarCommands()
         CommandGroup(after: .toolbar) {
-            aller("Home", .accueil, "h", [.command, .shift])
-            aller("To Sort", .trier(.tout), "1")
-            aller("Suggestions", .suggestions, "2")
-            aller("Similar Photos", .semblables, "3")
-            aller("Free Up Space", .espace, "4")
-            aller("Review", .revue, "5")
-            if Reconnaissance.possible { aller("People", .personnes, "6") }
+            goTo("Home", .home, "h", [.command, .shift])
+            goTo("To Sort", .sort(.all), "1")
+            goTo("Suggestions", .suggestions, "2")
+            goTo("Similar Photos", .similar, "3")
+            goTo("Free Up Space", .freeSpace, "4")
+            goTo("Review", .review, "5")
+            if FaceRecognition.isAvailable { goTo("People", .people, "6") }
             Divider()
         }
         CommandMenu("Photo") {
-            action(.garder, .rightArrow)
-            action(.jeter, .delete)
-            action(.compresser, "k")
+            action(.keep, .rightArrow)
+            action(.delete, .delete)
+            action(.compress, "k")
             action(.raw, "r")
             action(.jpeg, "j")
             action(.live, "l", [.command, .shift])
             Divider()
-            action(.favori, "l")
+            action(.favorite, "l")
             action(.album, "a", [.command, .shift])
             Divider()
             action(.zoom, "=")
-            action(.comparer, "d")
-            action(.semblables, "d", [.command, .shift])
-            action(.grille, "g")
-            action(.infos, "i")
+            action(.compare, "d")
+            action(.similar, "d", [.command, .shift])
+            action(.grid, "g")
+            action(.info, "i")
         }
         CommandGroup(replacing: .help) {
             Link("Photo Sort Help", destination: Bundle.main.url(forResource: "Help", withExtension: "txt") ?? URL(fileURLWithPath: "/"))
         }
     }
 
-    /// Dans un champ de texte, ⌘Z annule la frappe, pas le dernier choix.
-    private func annuler(_ choix: () -> Void, texte: (UndoManager) -> Void) {
-        if let t = NSApp.keyWindow?.firstResponder as? NSTextView, let u = t.undoManager { texte(u) } else { choix() }
+    /// In a text field, ⌘Z undoes the typing, not the last choice.
+    private func undo(_ perform: () -> Void, text: (UndoManager) -> Void) {
+        if let t = NSApp.keyWindow?.firstResponder as? NSTextView, let u = t.undoManager { text(u) } else { perform() }
     }
 
-    private func aller(_ t: LocalizedStringKey, _ d: Destination, _ k: KeyEquivalent, _ m: EventModifiers = .command) -> some View {
+    private func goTo(_ t: LocalizedStringKey, _ d: Destination, _ k: KeyEquivalent, _ m: EventModifiers = .command) -> some View {
         Button(t) { nav.destination = d }.keyboardShortcut(k, modifiers: m)
     }
 
     private func action(_ a: Action, _ k: KeyEquivalent, _ m: EventModifiers = .command) -> some View {
-        Button(a.titre) { nav.faire(a) }.keyboardShortcut(k, modifiers: m).disabled(!nav.peutAgir)
+        Button(a.title) { nav.perform(a) }.keyboardShortcut(k, modifiers: m).disabled(!nav.canAct)
     }
 }
 
-struct Racine: View {
-    @Environment(Bibliotheque.self) private var biblio
-    @Environment(Analyse.self) private var analyse
-    @Environment(Atelier.self) private var atelier
-    @Environment(Personnes.self) private var personnes
+struct RootView: View {
+    @Environment(Library.self) private var library
+    @Environment(Analysis.self) private var analysis
+    @Environment(CompressionJob.self) private var job
+    @Environment(People.self) private var people
     @Environment(Navigation.self) private var nav
-    @AppStorage("analyseAuto") private var auto = true
-    @AppStorage(Personnes.cle) private var parPersonne = true
+    @AppStorage("autoAnalyze") private var auto = true
+    @AppStorage(People.settingKey) private var groupByPerson = true
 
     var body: some View {
         @Bindable var nav = nav
         Group {
-            if !biblio.acces {
-                Bienvenue()
-            } else if !biblio.charge {
+            if !library.hasAccess {
+                WelcomePage()
+            } else if !library.isLoaded {
                 ProgressView("Reading your photo library…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 NavigationSplitView {
-                    BarreLaterale().navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+                    Sidebar().navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
                 } detail: {
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
-        .task(id: "\(biblio.version)-\(biblio.charge)-\(biblio.mesure == nil)-\(auto)") {
-            guard biblio.charge else { return }
-            atelier.verifier(biblio)
-            try? await Task.sleep(for: .seconds(1))          // pas à chaque photo quand on trie vite
-            if !Task.isCancelled { suivre() }
+        .task(id: "\(library.version)-\(library.isLoaded)-\(library.measuring == nil)-\(auto)") {
+            guard library.isLoaded else { return }
+            job.discardStale(library)
+            try? await Task.sleep(for: .seconds(1))          // not for every photo when sorting fast
+            if !Task.isCancelled { update() }
         }
-        // les visages passent après l'analyse, qui dit où il y en a
-        .task(id: "\(biblio.charge)-\(biblio.tous.count)-\(biblio.tous.first ?? "")-\(analyse.enCours)-\(analyse.comparaison)-\(parPersonne)") {
-            guard biblio.charge else { return }
+        // faces come after the analysis, which says where there are some
+        .task(id: "\(library.isLoaded)-\(library.allIDs.count)-\(library.allIDs.first ?? "")-\(analysis.isRunning)-\(analysis.isComparing)-\(groupByPerson)") {
+            guard library.isLoaded else { return }
             try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { await personnes.suivre(biblio, analyse, actif: parPersonne) }
+            if !Task.isCancelled { await people.update(library, analysis, isActive: groupByPerson) }
         }
-        .alert("Photo Sort", isPresented: Binding(get: { biblio.avis != nil }, set: { if !$0 { biblio.avis = nil } })) {
-            Button("OK") { biblio.avis = nil }
-        } message: { Text(biblio.avis ?? "") }
+        .alert("Photo Sort", isPresented: Binding(get: { library.notice != nil }, set: { if !$0 { library.notice = nil } })) {
+            Button("OK") { library.notice = nil }
+        } message: { Text(library.notice ?? "") }
     }
 
-    /// L'analyse ne repart que si la photothèque a changé, pas à chaque choix.
-    @State private var dejaVu = ""
-    private func suivre() {
-        let cle = "\(biblio.tous.count)-\(biblio.tous.first ?? "")-\(biblio.fiches.count)-\(auto)"
-        guard cle != dejaVu || analyse.nouveaux(biblio) > 0 else { return }
-        dejaVu = cle
-        analyse.suivre(biblio, auto: auto)
+    /// The analysis only starts again if the library changed, not with every choice.
+    @State private var lastSeen = ""
+    private func update() {
+        let key = "\(library.allIDs.count)-\(library.allIDs.first ?? "")-\(library.sizesByID.count)-\(auto)"
+        guard key != lastSeen || analysis.newCount(library) > 0 else { return }
+        lastSeen = key
+        analysis.update(library, auto: auto)
     }
 
     @ViewBuilder private var detail: some View {
-        switch nav.destination ?? .accueil {
-        case .accueil: Accueil()
-        case let .trier(s): Tri(source: s).id(s)
-        case .suggestions: ToutesSuggestions()
-        case .suggestion(.doublon): Groupes(doublons: true)
-        case let .suggestion(r): PageSuggestion(raison: r).id(r)
-        case .espace: Espace()
-        case .personnes: PagePersonnes()
-        case .semblables: Groupes(doublons: false).id("semblables")
-        case .revue: Revue()
-        case .historique: Historique()
+        switch nav.destination ?? .home {
+        case .home: HomePage()
+        case let .sort(s): SortPage(source: s).id(s)
+        case .suggestions: SuggestionsPage()
+        case .suggestion(.duplicate): GroupsPage(duplicates: true)
+        case let .suggestion(r): SuggestionPage(reason: r).id(r)
+        case .freeSpace: FreeSpacePage()
+        case .people: PeoplePage()
+        case .similar: GroupsPage(duplicates: false).id("similar")
+        case .review: ReviewPage()
+        case .history: HistoryPage()
         }
     }
 }
 
-/// Premier écran : expliquer, puis demander l'accès aux photos.
-struct Bienvenue: View {
-    @Environment(Bibliotheque.self) private var biblio
+/// First page: explain, then ask for access to the photos.
+struct WelcomePage: View {
+    @Environment(Library.self) private var library
 
     var body: some View {
         VStack(spacing: 0) {
@@ -242,12 +248,12 @@ struct Bienvenue: View {
                 point("lock", "Private", "Your photos stay on this Mac. Nothing is sent anywhere.")
             }
             .frame(maxWidth: 440).padding(.vertical, 36)
-            if biblio.autorisation == .denied || biblio.autorisation == .restricted {
+            if library.authorization == .denied || library.authorization == .restricted {
                 Text("Photo Sort isn't allowed to see your photos. In System Settings, choose Full Access for Photo Sort.")
                     .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420).padding(.bottom, 14)
-                Button("Open System Settings") { ouvrirReglages() }.controlSize(.extraLarge).buttonStyle(.borderedProminent)
+                Button("Open System Settings") { openPrivacySettings() }.controlSize(.extraLarge).buttonStyle(.borderedProminent)
             } else {
-                Button("Continue") { Task { await biblio.demanderAcces() } }
+                Button("Continue") { Task { await library.requestAccess() } }
                     .controlSize(.extraLarge).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
             Spacer()
@@ -256,12 +262,12 @@ struct Bienvenue: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func point(_ icone: String, _ titre: LocalizedStringKey, _ texte: LocalizedStringKey) -> some View {
+    private func point(_ icon: String, _ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            Image(systemName: icone).font(.title).foregroundStyle(.tint).frame(width: 40).accessibilityHidden(true)
+            Image(systemName: icon).font(.title).foregroundStyle(.tint).frame(width: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(titre).font(.headline)
-                Text(texte).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.headline)
+                Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)

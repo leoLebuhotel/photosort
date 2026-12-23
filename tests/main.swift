@@ -1,4 +1,4 @@
-// Les règles qui comptent : aucun choix perdu, jamais la dernière copie, rien de perdu en silence à la compression.
+// The rules that matter: no choice lost, never the last copy, nothing silently lost when compressing.
 import AVFoundation
 import CoreGraphics
 import Foundation
@@ -7,393 +7,464 @@ import Photos
 import SQLite3
 
 setvbuf(stdout, nil, _IONBF, 0)
-nonisolated(unsafe) var rates = 0, faits = 0
-func verifier(_ ok: Bool, _ quoi: String) { faits += 1; if !ok { rates += 1 }; print(ok ? "  ok   \(quoi)" : "  RATÉ \(quoi)") }
-func titre(_ t: String) { print("\n\(t)") }
+nonisolated(unsafe) var failures = 0, checks = 0
+func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures += 1 }; print(ok ? "  ok   \(what)" : "  FAIL \(what)") }
+func title(_ t: String) { print("\n\(t)") }
 let D = FileManager.default.temporaryDirectory.appendingPathComponent("tests-\(UUID().uuidString)", isDirectory: true)
 try FileManager.default.createDirectory(at: D, withIntermediateDirectories: true)
 
-func empreinte(_ x: [Int: Float]) -> [Float] {
-    var v = [Float](repeating: 0, count: Regroupement.dimension)
+func featurePrint(_ x: [Int: Float]) -> [Float] {
+    var v = [Float](repeating: 0, count: Grouping.dimension)
     for (k, y) in x { v[k] = y }
     let n = sqrt(v.reduce(0) { $0 + $1 * $1 })
     return v.map { $0 / n }
 }
 
-@MainActor func tout() async throws {
-    titre("Choix absents")
-    let t0 = Date(), vieux = t0.addingTimeInterval(-40 * 86400), recent = t0.addingTimeInterval(-5 * 86400)
-    verifier(Presence.aOublier(absents: ["a": vieux, "b": recent], total: 100, accesComplet: true) == ["a"], "oublié seulement après 30 jours d'absence")
-    verifier(Presence.aOublier(absents: ["a": vieux], total: 100, accesComplet: false).isEmpty, "accès limité : rien n'est oublié")
-    verifier(Presence.aOublier(absents: Dictionary(uniqueKeysWithValues: (0..<60).map { ("\($0)", vieux) }), total: 100, accesComplet: true).isEmpty, "autre photothèque (beaucoup d'absents) : rien n'est oublié")
+/// The choices: saving, undoing, grouping, suggesting, deleting.
+@MainActor func checkChoices() async throws {
+    title("Absent choices")
+    let t0 = Date(), old = t0.addingTimeInterval(-40 * 86400), recent = t0.addingTimeInterval(-5 * 86400)
+    check(Presence.toForget(missing: ["a": old, "b": recent], total: 100, fullAccess: true) == ["a"], "forgotten only after 30 days of absence")
+    check(Presence.toForget(missing: ["a": old], total: 100, fullAccess: false).isEmpty, "limited access: nothing is forgotten")
+    check(Presence.toForget(missing: Dictionary(uniqueKeysWithValues: (0..<60).map { ("\($0)", old) }), total: 100, fullAccess: true).isEmpty, "another library (many absent): nothing is forgotten")
 
-    titre("Base et copies de secours")
-    let d = D.appendingPathComponent("base", isDirectory: true)
+    title("Database and backups")
+    let d = D.appendingPathComponent("database", isDirectory: true)
     try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
     do {
-        let (b, reprise) = Stockage.ouvrir(dans: d)
-        verifier(!reprise, "première ouverture")
-        try b.executer("INSERT INTO decision(id, choix, date) VALUES('x', 'garder', 1)")
-        Stockage.sauvegarder(b, dans: d.appendingPathComponent("Backups"))
-        verifier((try? b.lot([("INSERT INTO decision(id, choix, date) VALUES('y', 'garder', 1)", []), ("INSERT INTO rien VALUES(1)", [])])) == nil, "une écriture ratée est signalée")
+        let (b, how) = Storage.open(in: d)
+        check(how == .asUsual, "first opening")
+        try b.run("INSERT INTO decision(id, choice, date) VALUES('x', 'keep', 1)")
+        Storage.backUp(b, in: d.appendingPathComponent("Backups"))
+        check((try? b.batch([("INSERT INTO decision(id, choice, date) VALUES('y', 'keep', 1)", []), ("INSERT INTO nothing VALUES(1)", [])])) == nil, "a failed write is reported")
         var n = 0
-        try b.lire("SELECT COUNT(*) FROM decision") { n = Int($0.entier(0)) }
-        verifier(n == 1, "… et rien n'est écrit à moitié")
+        try b.read("SELECT COUNT(*) FROM decision") { n = Int($0.int(0)) }
+        check(n == 1, "… and nothing is half written")
     }
     for s in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: d.appendingPathComponent("photosort.db").path + s) }
     try Data(repeating: 7, count: 50_000).write(to: d.appendingPathComponent("photosort.db"))
-    let (b2, reprise) = Stockage.ouvrir(dans: d)
-    var garde: String?
-    try b2.lire("SELECT choix FROM decision WHERE id = 'x'") { garde = $0.texte(0) }
-    verifier(reprise && garde == "garder", "fichier abîmé : la dernière copie est reprise")
-    verifier(try FileManager.default.contentsOfDirectory(atPath: d.path).contains { $0.hasPrefix("damaged-") }, "le fichier abîmé est mis de côté, pas effacé")
+    let (b2, how) = Storage.open(in: d)
+    var savedChoice: String?
+    try b2.read("SELECT choice FROM decision WHERE id = 'x'") { savedChoice = $0.text(0) }
+    check(how == .restored && savedChoice == "keep", "damaged file: the latest backup is restored")
+    check(try FileManager.default.contentsOfDirectory(atPath: d.path).contains { $0.hasPrefix("damaged-") }, "the damaged file is set aside, not erased")
 
-    titre("Semblables décidées ensemble")
-    var lot = Lot(principale: "b", ids: ["a", "b", "c", "d"], meilleure: "c", deja: ["d": Decision(choix: .compresser)])
-    let tous: Set<String> = ["a", "b", "c", "d"]
-    verifier(lot.ids == ["b", "a", "c", "d"], "la photo principale est la première, une seule fois")
-    verifier(lot.decisions(presents: tous).values.allSatisfy { $0.choix != .jeter }, "sans rien toucher, rien n'est supprimé")
-    lot.marquer("b", .jeter)
-    var dl = lot.decisions(presents: tous)
-    verifier(dl["b"]?.choix == .jeter && dl["a"]?.choix == .garder, "on peut supprimer la principale et garder une semblable")
-    verifier(dl["b"]?.reference == "c" && dl["b"]?.raison == .semblable, "la supprimée retient la meilleure de celles qui restent")
-    verifier(dl["d"] == nil, "un choix d'avant, non modifié, n'est pas réécrit")
-    verifier(lot.decisions(presents: ["a", "b"])["b"]?.reference == "a", "jamais une photo disparue comme exemplaire gardé")
-    lot.tout(.jeter)
-    dl = lot.decisions(presents: tous, raison: .floue)
-    verifier(dl.count == 4 && dl.values.allSatisfy { $0.choix == .jeter && $0.reference == nil }, "toutes supprimées : aucune ne prétend qu'il en reste une")
-    verifier(dl["b"]?.raison == .floue && dl["a"]?.raison == nil, "… et la raison de la suggestion ne vaut que pour la principale")
-    lot.annuler(); lot.annuler()
-    verifier(lot.etat("b") == .garder && lot.etat("d") == .compresser && !lot.peutAnnuler, "chaque choix du groupe s'annule")
-    lot.vue = "c"; lot.avancer()
-    verifier(lot.vue == "d", "en grand : on passe à la suivante du groupe")
-    lot.avancer()
-    verifier(lot.vue == nil, "… puis on revient à la grille")
-    var lg = Lot(principale: "b", ids: ["a", "b", "c"])
-    verifier(lg.vue == "b" && lg.intact, "le groupe s'ouvre une par une, sur la photo principale")
-    lg.avancer(); lg.vue = nil
-    verifier(lg.reprise == "a" && !lg.intact, "de la grille, on revient à la photo où l'on en était")
-    lg.vue = "c"; lg.avancer()
-    verifier(lg.vue == nil && lg.reprise == "b", "tout est passé : on reprend au début")
-    lg = Lot(principale: "b", ids: ["a", "b", "c"])
-    lg.marquer("b", .jeter); lg.avancer()
-    verifier(!lg.intact, "un choix est fait : Échap montre la grille au lieu de le perdre")
-    verifier(Lot(principale: "b", ids: ["a"], grille: true).vue == nil, "le groupe peut s'ouvrir en grille")
-
-    titre("Vidéos")
-    let filmA = ElementDemo.creer(9001, graine: 1, variante: 0, date: t0, video: true, portrait: false, genres: [], favori: false, fiche: Fiche())
-    let filmB = ElementDemo.creer(9002, graine: 2, variante: 0, date: t0, video: true, portrait: false, genres: [], favori: false, fiche: Fiche())
-    func film() -> AVPlayerItem { AVPlayerItem(asset: AVMutableComposition()) }
-    let lv = LecteurVideo(), va = UUID(), vb = UUID(), k1 = LecteurVideo.cle(filmA), k2 = LecteurVideo.cle(filmB)
-    lv.charger(filmA, vue: va); lv.recevoir(film(), k1, duree: 5)
-    let premier = lv.lecteur
-    lv.charger(filmB, vue: vb); lv.quitter(va); lv.recevoir(film(), k2, duree: 5)
-    verifier(premier != nil && lv.lecteur != nil && lv.lecteur !== premier, "la vidéo qui sort n'arrête pas la suivante")
-    lv.charger(filmA, vue: va); lv.quitter(vb)
-    verifier(lv.lecteur === premier && lv.vue == va, "revenir en arrière relance la vidéo tout de suite, sans la recharger")
-    lv.recevoir(film(), "autre", duree: 5)
-    verifier(lv.lecteur === premier, "une réponse en retard ne remplace pas la vidéo affichée")
-    lv.quitter(va)
-    verifier(lv.lecteur == nil, "… et elle s'arrête quand on la quitte")
-    let lp = LecteurVideo()
-    lp.preparer([filmA]); lp.recevoir(film(), k1, duree: 5)
-    verifier(lp.lecteur == nil, "une vidéo préparée d'avance ne joue pas")
-    lp.charger(filmA, vue: va)
-    verifier(lp.lecteur != nil, "… et part dès qu'on y arrive")
-
-    titre("Place libérée et taille de la photothèque")
-    let bt = Bibliotheque()
-    for _ in 0..<200 where !bt.charge || bt.mesure != nil || (bt.place?.total ?? 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
-    let somme = bt.tous.compactMap { bt.asset($0) }.reduce(Int64(0)) { $0 + bt.taille($1) }
-    verifier(bt.place?.total == somme && bt.place?.triee == 0 && somme > 0, "la taille totale est la somme de tous les éléments")
-    let films = bt.tous.compactMap { bt.asset($0) }.filter { $0.mediaType == .video }, leger = Reglage(qualite: 60, cote: 1920)
-    bt.decider(films[0].localIdentifier, Decision(choix: .jeter))
-    let jete = bt.bilan.place
-    bt.decider(films[1].localIdentifier, Decision(choix: .compresser, reglage: leger))
-    verifier(jete == bt.taille(films[0]) && bt.bilan.place == jete + bt.taille(films[1]) - Compresseur.estimer(films[1], leger, bt.fiche(films[1])) && bt.bilan.gain > 0, "la place à libérer compte les suppressions et la compression")
-    bt.decider(films[2].localIdentifier, Decision(choix: .garder))
-    verifier(bt.place?.triee == films.prefix(3).reduce(Int64(0)) { $0 + bt.taille($1) }, "la part triée suit chaque choix")
-    for _ in 0..<3 { bt.annuler() }
-    verifier(bt.decisions.isEmpty && bt.bilan.place == 0 && bt.place?.triee == 0, "tout annuler ramène à zéro")
-
-    titre("Live Photo : retirer l'animation")
-    var lf = Lot(principale: "a", ids: ["b", "c", "d"], deja: ["d": Decision(choix: .compresser, reglage: .fixe)])
-    let quatre: Set<String> = ["a", "b", "c", "d"]
-    verifier(lf.etat("d") == .garder && lf.fixes == ["d"] && lf.decisions(presents: quatre)["d"] == nil, "déjà fixe : montrée gardée sans animation, pas réécrite")
-    lf.basculerFixe("a")
-    verifier(lf.decisions(presents: quatre)["a"]?.reglage == .fixe, "gardée sans animation : l'image reste intacte")
-    lf.marquer("a", .compresser, reglage: Reglage(qualite: 70, cote: 0, sansLive: true))
-    lf.basculerFixe("a")
-    verifier(lf.decisions(presents: quatre)["a"]?.reglage == Reglage(qualite: 70, cote: 0), "compressée : l'animation se remet sans toucher à la qualité")
-    lf.basculerFixe("a")
-    verifier(lf.decisions(presents: quatre)["a"]?.reglage == Reglage(qualite: 70, cote: 0, sansLive: true), "… et se retire de même")
-    lf.marquer("a", .jeter)
-    verifier(lf.decisions(presents: quatre)["a"]?.choix == .jeter, "supprimée : supprimée, avec ou sans animation")
-    lf.marquer("b", .compresser, reglage: .seul(.jpeg)); lf.basculerFixe("b")
-    verifier(lf.decisions(presents: quatre)["b"]?.reglage == .seul(.jpeg), "JPEG seul : le réglage ne change pas")
-    lf.basculerFixe("d")
-    verifier(lf.decisions(presents: quatre)["d"]?.choix == .garder, "remise sur une photo fixe : simplement gardée, l'original caché d'une retouche aussi")
-    lf.annuler()
-    verifier(lf.fixes.contains("d"), "retirer l'animation s'annule aussi")
-
-    titre("Touche L")
-    let ap = AppuiLive()
-    var brefs = 0
-    ap.touche(.down) { brefs += 1 }; ap.touche(.up) { brefs += 1 }
-    verifier(brefs == 1 && !ap.joue, "appui bref : retire l'animation, sans la jouer")
-    ap.touche(.down) { brefs += 1 }; ap.touche(.repeat) { brefs += 1 }
-    try await Task.sleep(for: .milliseconds(600))
-    let jouait = ap.joue
-    ap.touche(.up) { brefs += 1 }
-    verifier(jouait && !ap.joue && brefs == 1, "maintenue : elle joue jusqu'au relâchement, et rien n'est retiré")
-    ap.touche(.down) { brefs += 1 }; ap.arreter()
-    try await Task.sleep(for: .milliseconds(600))
-    ap.touche(.up) { brefs += 1 }
-    verifier(!ap.joue && brefs == 1, "photo changée ou app quittée pendant l'appui : tout s'arrête")
-
-    titre("Personnes")
-    // cinq personnes inventées, trente visages chacune, bruit comparable aux vrais visages (0,15 entre deux photos de la même)
-    var hasard = SystemeFixe(42)
-    func visage(_ qui: Int, _ photo: String, _ bruit: Float = 0.42) -> VisageVu {
-        var g = SystemeFixe(UInt64(qui) &* 7_919 &+ 17)
-        let v = (0..<Reconnaissance.dimension).map { _ in Float.random(in: -1...1, using: &g) + Float.random(in: -bruit...bruit, using: &hasard) }
-        return VisageVu(photo: photo, place: Visage(x: 0.5, y: 0.5, l: 0.2, h: 0.2, q: Double.random(in: 0.3...0.7, using: &hasard)), v: Reconnaissance.norme(v))
+    title("Files from before version 3.2")
+    let e = D.appendingPathComponent("old", isDirectory: true), oldFile = e.appendingPathComponent("photosort.db")
+    try FileManager.default.createDirectory(at: e, withIntermediateDirectories: true)
+    func makeOld(_ more: String = "") {
+        var db: OpaquePointer?
+        sqlite3_open(oldFile.path, &db)
+        sqlite3_exec(db, """
+        CREATE TABLE decision(id TEXT PRIMARY KEY, choix TEXT NOT NULL, reglage TEXT, raison TEXT, reference TEXT, date REAL NOT NULL, absent REAL);
+        CREATE TABLE fiche(id TEXT PRIMARY KEY, modif REAL NOT NULL, total INTEGER NOT NULL, live INTEGER NOT NULL, cache INTEGER NOT NULL, raw INTEGER NOT NULL, jpeg INTEGER NOT NULL, signature TEXT NOT NULL);
+        CREATE TABLE analyse(id TEXT PRIMARY KEY, signature TEXT, version INTEGER NOT NULL, cote INTEGER NOT NULL, mesures TEXT NOT NULL, vecteur BLOB);
+        CREATE TABLE journal(n INTEGER PRIMARY KEY AUTOINCREMENT, date REAL NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, nouveau TEXT, nom TEXT, avant INTEGER NOT NULL, apres INTEGER NOT NULL, note TEXT);
+        CREATE TABLE meta(cle TEXT PRIMARY KEY, valeur TEXT);
+        INSERT INTO decision VALUES('a', 'garder', NULL, NULL, NULL, 1, NULL), ('b', 'jeter', NULL, 'semblable', 'a', 2, NULL),
+          ('c', 'compresser', '{"qualite":70,"cote":1920,"sansLive":true}', NULL, NULL, 3, 9), ('d', 'compresser', '{"qualite":100,"cote":0,"garde":"raw"}', NULL, NULL, 4, NULL);
+        INSERT INTO fiche VALUES('a', 5, 10, 1, 2, 3, 4, 's');
+        INSERT INTO analyse VALUES('a', 's', 3, 1600, '{"n":12.5,"l":0.4,"u":true,"t":3,"b":0,"v":[{"x":0.1,"y":0.2,"l":0.3,"h":0.4,"q":0.5}],"s":{"sky":0.9}}', x'0000803F');
+        INSERT INTO journal(date, action, id, nom, avant, apres, note) VALUES(1, 'supprimer', 'z', 'IMG.HEIC', 9, 0, 'floue');
+        INSERT INTO meta VALUES('albumsRecents', '["x"]'), ('prets', '[{"id":"c","fichier":"file:///tmp/f","nom":"a \\"nom\\": b","video":false,"avant":9,"apres":4,"signature":"s","reglage":{"qualite":70,"cote":1920,"sansLive":true}}]');
+        PRAGMA user_version = 1; \(more)
+        """, nil, nil, nil)
+        sqlite3_close(db)
     }
-    let foule = (0..<150).map { visage($0 % 5, "ph\($0 / 2)") }
-    let (fr, fp) = Reconnaissance.refaire(foule, fixes: [])
-    func groupes(_ l: [VisageVu]) -> Set<Set<Int>> { Set(Dictionary(grouping: l.indices.filter { l[$0].personne != nil }, by: { l[$0].personne! }).values.map(Set.init)) }
-    verifier(fp.count == 5 && groupes(fr) == Set((0..<5).map { q in Set((0..<150).filter { $0 % 5 == q }) }), "cinq personnes retrouvées, sans mélange")
-    let meme = Reconnaissance.reunir([visage(1, "x"), visage(1, "x"), visage(1, "y"), visage(1, "z")], connues: [])
-    verifier(Set(meme.visages.filter { $0.photo == "x" }.compactMap(\.personne)).count == meme.visages.filter { $0.photo == "x" && $0.personne != nil }.count, "jamais deux fois la même personne sur une photo")
-    let (plus, pp) = Reconnaissance.completer(fr + [visage(2, "neuve"), visage(9, "inconnu")], connues: fp)
-    verifier(zip(plus, fr).allSatisfy { $0.personne == $1.personne } && plus[150].personne == fr[2].personne && plus[151].personne == nil && pp.count == 5, "une photo de plus rejoint la bonne personne, un inconnu reste seul")
-    let refait = Reconnaissance.refaire(fr, fixes: [])
-    verifier(Set(refait.personnes.map(\.id)) == Set(fp.map(\.id)), "tout refaire garde les mêmes personnes")
+    makeOld()
+    do {
+        let (o, how) = Storage.open(in: e)
+        var l: [String: Decision] = [:], m: Measures?, file: FileSizes?
+        try o.read("SELECT id, choice, setting, reason, reference FROM decision") { l[$0.text(0)!] = Decision(choice: Choice(rawValue: $0.text(1)!)!, setting: Storage.fromJSON(CompressionSetting.self, $0.text(2)), reason: $0.text(3).flatMap(Reason.init(rawValue:)), reference: $0.text(4)) }
+        check(how == .asUsual && l["a"]?.choice == .keep && l["b"]?.choice == .delete && l["b"]?.reason == .similar && l["b"]?.reference == "a", "every choice is still there, with its reason")
+        check(l["c"]?.setting == CompressionSetting(quality: 70, maxSide: 1920, removesMotion: true) && l["d"]?.setting == .only(.raw), "… and its compression setting")
+        try o.read("SELECT measures FROM analysis") { m = Storage.fromJSON(Measures.self, $0.text(0)) }
+        try o.read("SELECT total, live, hidden_original, raw, jpeg, signature FROM sizes") { file = FileSizes(total: $0.int(0), live: $0.int(1), hiddenOriginal: $0.int(2), raw: $0.int(3), jpeg: $0.int(4), signature: $0.text(5)!) }
+        check(m?.sharpness == 12.5 && m?.isUtility == true && m?.faces.first?.w == 0.3 && m?.topics["sky"] == 0.9 && file == FileSizes(total: 10, live: 1, hiddenOriginal: 2, raw: 3, jpeg: 4, signature: "s"), "the analysis and the sizes don't have to be done again")
+        let ready = Storage.fromJSON([PreparedItem].self, o.meta("readyItems"))?.first
+        check(ready?.setting == l["c"]?.setting && ready?.after == 4 && ready?.name == "a \"nom\": b" && o.meta("recentAlbums") == #"["x"]"#, "prepared versions and recent albums follow")
+        var past: [String] = []
+        try o.read("SELECT action, name, bytes_before, note FROM history") { past = [$0.text(0)!, $0.text(1)!, "\($0.int(2))", $0.text(3)!] }
+        check(past == ["delete", "IMG.HEIC", "9", "blurry"], "so does the history")
+        check(Storage.backupList(e.appendingPathComponent("Backups")).count == 1, "a copy from before is kept with the backups")
+    }
+    check(Storage.open(in: e).how == .asUsual && Storage.backupList(e.appendingPathComponent("Backups")).count == 1, "converted only once")
+    for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: oldFile.path + s) }
+    makeOld("CREATE TABLE sizes(x);")       // in the way: the conversion fails halfway
+    let stuck = Storage.open(in: e)
+    var intact = 0
+    var again: OpaquePointer?, row: OpaquePointer?
+    sqlite3_open(oldFile.path, &again); sqlite3_prepare_v2(again, "SELECT COUNT(choix) FROM decision", -1, &row, nil)
+    if sqlite3_step(row) == SQLITE_ROW { intact = Int(sqlite3_column_int(row, 0)) }
+    sqlite3_finalize(row); sqlite3_close(again)
+    check(stuck.how == .notConverted && stuck.database.url == nil && intact == 4, "if the conversion fails, the old file stays as it was")
+    let prefs = UserDefaults(suiteName: "photosort-tests-\(ProcessInfo.processInfo.processIdentifier)")!
+    prefs.set(#"{"ordre":"hasard","media":"tout","sansFavoris":true,"horsAlbum":false,"tailleMin":5,"visages":"aucun"}"#, forKey: "filtre")
+    prefs.set("x", forKey: "touche.favori"); prefs.set("aucun", forKey: "objectif"); prefs.set(true, forKey: "suggestionsUneAUne")
+    Upgrade.settings(prefs)
+    check(Storage.fromJSON(Filter.self, prefs.string(forKey: "filter")) == Filter(order: .shuffled, hidesFavorites: true, minSize: 5, faces: .noOne), "the filter is still set")
+    check(prefs.string(forKey: "key.favorite") == "x" && prefs.string(forKey: "goal") == Goal.noGoal.rawValue && prefs.bool(forKey: "suggestionsOneByOne") && prefs.object(forKey: "filtre") == nil, "so are the keys and the other settings")
+    prefs.removePersistentDomain(forName: "photosort-tests-\(ProcessInfo.processInfo.processIdentifier)")
+
+    title("Similar photos decided together")
+    var draft = SimilarDraft(mainID: "b", ids: ["a", "b", "c", "d"], best: "c", previous: ["d": Decision(choice: .compress)])
+    let all: Set<String> = ["a", "b", "c", "d"]
+    check(draft.ids == ["b", "a", "c", "d"], "the main photo comes first, only once")
+    check(draft.decisions(present: all).values.allSatisfy { $0.choice != .delete }, "without touching anything, nothing is deleted")
+    draft.mark("b", .delete)
+    var dl = draft.decisions(present: all)
+    check(dl["b"]?.choice == .delete && dl["a"]?.choice == .keep, "the main photo can be deleted and a similar one kept")
+    check(dl["b"]?.reference == "c" && dl["b"]?.reason == .similar, "the deleted one remembers the best of those that stay")
+    check(dl["d"] == nil, "an earlier choice that didn't change isn't written again")
+    check(draft.decisions(present: ["a", "b"])["b"]?.reference == "a", "never a missing photo as the copy that stays")
+    draft.markAll(.delete)
+    dl = draft.decisions(present: all, reason: .blurry)
+    check(dl.count == 4 && dl.values.allSatisfy { $0.choice == .delete && $0.reference == nil }, "all deleted: none claims that one stays")
+    check(dl["b"]?.reason == .blurry && dl["a"]?.reason == nil, "… and the reason of the suggestion only applies to the main one")
+    draft.undo(); draft.undo()
+    check(draft.choice("b") == .keep && draft.choice("d") == .compress && !draft.canUndo, "each choice in the group can be undone")
+    draft.openID = "c"; draft.advance()
+    check(draft.openID == "d", "in full: moves on to the next one of the group")
+    draft.advance()
+    check(draft.openID == nil, "… then back to the grid")
+    var lg = SimilarDraft(mainID: "b", ids: ["a", "b", "c"])
+    check(lg.openID == "b" && lg.isPristine, "the group opens one by one, on the main photo")
+    lg.advance(); lg.openID = nil
+    check(lg.resumeID == "a" && !lg.isPristine, "from the grid, back to the photo that was open")
+    lg.openID = "c"; lg.advance()
+    check(lg.openID == nil && lg.resumeID == "b", "all seen: start again from the first")
+    lg = SimilarDraft(mainID: "b", ids: ["a", "b", "c"])
+    lg.mark("b", .delete); lg.advance()
+    check(!lg.isPristine, "a choice was made: Esc shows the grid instead of losing it")
+    check(SimilarDraft(mainID: "b", ids: ["a"], grid: true).openID == nil, "the group can open as a grid")
+
+    title("Videos")
+    let movieA = DemoAsset.make(9001, seed: 1, variant: 0, date: t0, video: true, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    let movieB = DemoAsset.make(9002, seed: 2, variant: 0, date: t0, video: true, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    func emptyMovie() -> AVPlayerItem { AVPlayerItem(asset: AVMutableComposition()) }
+    let lv = VideoPlayback(), va = UUID(), vb = UUID(), k1 = VideoPlayback.key(movieA), k2 = VideoPlayback.key(movieB)
+    lv.load(movieA, viewID: va); lv.receive(emptyMovie(), k1, duration: 5)
+    let firstPlayer = lv.player
+    lv.load(movieB, viewID: vb); lv.leave(va); lv.receive(emptyMovie(), k2, duration: 5)
+    check(firstPlayer != nil && lv.player != nil && lv.player !== firstPlayer, "the video that leaves doesn't stop the next one")
+    lv.load(movieA, viewID: va); lv.leave(vb)
+    check(lv.player === firstPlayer && lv.viewID == va, "going back restarts the video right away, without loading it again")
+    lv.receive(emptyMovie(), "other", duration: 5)
+    check(lv.player === firstPlayer, "a late answer doesn't replace the video on screen")
+    lv.leave(va)
+    check(lv.player == nil, "… and it stops when leaving it")
+    let lp = VideoPlayback()
+    lp.prepare([movieA]); lp.receive(emptyMovie(), k1, duration: 5)
+    check(lp.player == nil, "a video prepared early doesn't play")
+    lp.load(movieA, viewID: va)
+    check(lp.player != nil, "… and starts as soon as it is shown")
+
+    title("Freed space and library size")
+    let freshLib = Library()
+    for _ in 0..<200 where !freshLib.isLoaded || freshLib.measuring != nil || (freshLib.librarySize?.total ?? 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+    let sum = freshLib.allIDs.compactMap { freshLib.asset($0) }.reduce(Int64(0)) { $0 + freshLib.size($1) }
+    check(freshLib.librarySize?.total == sum && freshLib.librarySize?.sorted == 0 && sum > 0, "the total size is the sum of every item")
+    let movies = freshLib.allIDs.compactMap { freshLib.asset($0) }.filter { $0.mediaType == .video }, light = CompressionSetting(quality: 60, maxSide: 1920)
+    freshLib.decide(movies[0].localIdentifier, Decision(choice: .delete))
+    let deletedBytes = freshLib.pending.space
+    freshLib.decide(movies[1].localIdentifier, Decision(choice: .compress, setting: light))
+    check(deletedBytes == freshLib.size(movies[0]) && freshLib.pending.space == deletedBytes + freshLib.size(movies[1]) - Compressor.estimate(movies[1], light, freshLib.sizes(movies[1])) && freshLib.pending.gain > 0, "the space to free counts deletions and compression")
+    freshLib.decide(movies[2].localIdentifier, Decision(choice: .keep))
+    check(freshLib.librarySize?.sorted == movies.prefix(3).reduce(Int64(0)) { $0 + freshLib.size($1) }, "the sorted share follows each choice")
+    for _ in 0..<3 { freshLib.undo() }
+    check(freshLib.decisions.isEmpty && freshLib.pending.space == 0 && freshLib.librarySize?.sorted == 0, "undoing everything goes back to zero")
+
+    title("Live Photo: removing the motion")
+    var lf = SimilarDraft(mainID: "a", ids: ["b", "c", "d"], previous: ["d": Decision(choice: .compress, setting: .still)])
+    let four: Set<String> = ["a", "b", "c", "d"]
+    check(lf.choice("d") == .keep && lf.stills == ["d"] && lf.decisions(present: four)["d"] == nil, "already still: shown as kept without motion, not written again")
+    lf.toggleStill("a")
+    check(lf.decisions(present: four)["a"]?.setting == .still, "kept without motion: the picture stays untouched")
+    lf.mark("a", .compress, setting: CompressionSetting(quality: 70, maxSide: 0, removesMotion: true))
+    lf.toggleStill("a")
+    check(lf.decisions(present: four)["a"]?.setting == CompressionSetting(quality: 70, maxSide: 0), "compressed: the motion can be put back without changing the quality")
+    lf.toggleStill("a")
+    check(lf.decisions(present: four)["a"]?.setting == CompressionSetting(quality: 70, maxSide: 0, removesMotion: true), "… and removed the same way")
+    lf.mark("a", .delete)
+    check(lf.decisions(present: four)["a"]?.choice == .delete, "deleted: deleted, with or without motion")
+    lf.mark("b", .compress, setting: .only(.jpeg)); lf.toggleStill("b")
+    check(lf.decisions(present: four)["b"]?.setting == .only(.jpeg), "JPEG only: the setting doesn't change")
+    lf.toggleStill("d")
+    check(lf.decisions(present: four)["d"]?.choice == .keep, "put back on a still photo: simply kept, and so is the hidden original of an edit")
+    lf.undo()
+    check(lf.stills.contains("d"), "removing the motion can be undone too")
+
+    title("L key")
+    let ap = LivePress()
+    var shortPresses = 0
+    ap.handle(.down) { shortPresses += 1 }; ap.handle(.up) { shortPresses += 1 }
+    check(shortPresses == 1 && !ap.isPlaying, "short press: removes the motion without playing it")
+    ap.handle(.down) { shortPresses += 1 }; ap.handle(.repeat) { shortPresses += 1 }
+    try await Task.sleep(for: .milliseconds(600))
+    let wasPlaying = ap.isPlaying
+    ap.handle(.up) { shortPresses += 1 }
+    check(wasPlaying && !ap.isPlaying && shortPresses == 1, "held: it plays until the key is released, and nothing is removed")
+    ap.handle(.down) { shortPresses += 1 }; ap.stop()
+    try await Task.sleep(for: .milliseconds(600))
+    ap.handle(.up) { shortPresses += 1 }
+    check(!ap.isPlaying && shortPresses == 1, "photo changed or app left while pressing: everything stops")
+
+    title("People")
+    // five made-up people, thirty faces each, noise similar to real faces (0.15 between two photos of the same person)
+    var rng = SeededGenerator(42)
+    func face(_ who: Int, _ photo: String, _ noise: Float = 0.42) -> SeenFace {
+        var g = SeededGenerator(UInt64(who) &* 7_919 &+ 17)
+        let v = (0..<FaceRecognition.dimension).map { _ in Float.random(in: -1...1, using: &g) + Float.random(in: -noise...noise, using: &rng) }
+        return SeenFace(photo: photo, box: FaceBox(x: 0.5, y: 0.5, w: 0.2, h: 0.2, quality: Double.random(in: 0.3...0.7, using: &rng)), vector: FaceRecognition.normalized(v))
+    }
+    let crowd = (0..<150).map { face($0 % 5, "ph\($0 / 2)") }
+    let (fr, fp) = FaceRecognition.rebuild(crowd, pinned: [])
+    func groups(_ l: [SeenFace]) -> Set<Set<Int>> { Set(Dictionary(grouping: l.indices.filter { l[$0].person != nil }, by: { l[$0].person! }).values.map(Set.init)) }
+    check(fp.count == 5 && groups(fr) == Set((0..<5).map { q in Set((0..<150).filter { $0 % 5 == q }) }), "five people found, without mixing them up")
+    let same = FaceRecognition.merge([face(1, "x"), face(1, "x"), face(1, "y"), face(1, "z")], known: [])
+    check(Set(same.faces.filter { $0.photo == "x" }.compactMap(\.person)).count == same.faces.filter { $0.photo == "x" && $0.person != nil }.count, "never the same person twice on a photo")
+    let (plus, pp) = FaceRecognition.extend(fr + [face(2, "new"), face(9, "stranger")], known: fp)
+    check(zip(plus, fr).allSatisfy { $0.person == $1.person } && plus[150].person == fr[2].person && plus[151].person == nil && pp.count == 5, "one more photo joins the right person, a stranger stays alone")
+    let rebuilt = FaceRecognition.rebuild(fr, pinned: [])
+    check(Set(rebuilt.people.map(\.id)) == Set(fp.map(\.id)), "starting over keeps the same people")
     let ids5 = Array(fp.map(\.id).prefix(1))
-    let gardee = Reconnaissance.refaire(fr, fixes: fp.filter { ids5.contains($0.id) })
-    verifier(gardee.personnes.contains { $0.id == ids5[0] && $0.centres == fp.first { $0.id == ids5[0] }!.centres }, "une personne nommée n'est pas redessinée")
-    verifier(Stockage.deJson(Filtre.self, #"{"media":"photos","ordre":"recents","horsAlbum":true,"sansFavoris":false,"tailleMin":0}"#)?.horsAlbum == true, "un filtre enregistré avant cette version se relit")
-    verifier([0, 1, 2, 3, 9].map { n in NombreVisages.allCases.filter { $0.accepte(n) }.count } == [1, 1, 1, 1, 1], "chaque nombre de visages entre dans une seule catégorie")
+    let kept = FaceRecognition.rebuild(fr, pinned: fp.filter { ids5.contains($0.id) })
+    check(kept.people.contains { $0.id == ids5[0] && $0.centers == fp.first { $0.id == ids5[0] }!.centers }, "a named person isn't drawn again")
+    check(Storage.fromJSON(Filter.self, #"{"media":"photos","order":"newest","notInAlbum":true,"hidesFavorites":false,"minSize":0}"#)?.notInAlbum == true, "a filter saved by an older version can still be read")
+    check([0, 1, 2, 3, 9].map { n in FaceCount.allCases.filter { $0.accepts(n) }.count } == [1, 1, 1, 1, 1], "each number of faces fits in a single category")
 
-    titre("Photos semblables")
-    // A ressemble à B, B à C, mais pas A à C : l'ancienne version les mettait ensemble et proposait de jeter C
-    let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, v: empreinte([k: 1, k + 1: 1])) }
-    let gc = Regroupement.semblables(ch)
-    verifier(gc.allSatisfy { g in g.proches.allSatisfy { x in Regroupement.distance(ch.first { $0.id == x }!.v, ch.first { $0.id == g.meilleure }!.v) < Regroupement.ecart } }, "jamais proposée si elle ne ressemble pas à celle qui reste")
-    verifier(!gc.contains { $0.ids.contains("c0") && $0.ids.contains("c7") }, "pas de réaction en chaîne")
-    let rafale = (0..<30).map { k in Point(id: "r\(k)", date: Double(k), v: empreinte([0: 1, 1 + k: 0.1]), note: k == 17 ? 2 : 1) }
-    let gr = Regroupement.semblables(rafale)
-    verifier(gr.allSatisfy { $0.ids.count <= Regroupement.maximum } && gr.reduce(0) { $0 + $1.ids.count } == 30, "un grand groupe est coupé sans perdre de photo")
-    verifier(gr.contains { $0.meilleure == "r17" }, "la mieux notée est conseillée")
-    var fav = rafale[0..<5].map { $0 }; fav[2].prefere = true; fav[4].note = 9
-    verifier(Regroupement.semblables(fav).first?.meilleure == "r2", "une favorite passe avant tout")
-    var gens = rafale[0..<3].map { $0 }; gens[0].visages = 4; gens[1].visages = 4; gens[2].visages = 1; gens[2].note = 9
-    verifier(Regroupement.semblables(gens).first?.meilleure != "r2", "pas celle où il manque quelqu'un")
-    verifier(Regroupement.semblables([rafale[0], Point(id: "tard", date: 700, v: rafale[1].v)]).isEmpty, "plus de 10 minutes d'écart : pas un groupe")
+    title("Similar photos")
+    // A looks like B, B like C, but A doesn't look like C: the old version put them together and suggested deleting C
+    let ch = (0..<8).map { k in Point(id: "c\(k)", date: Double(k) * 20, vector: featurePrint([k: 1, k + 1: 1])) }
+    let gc = Grouping.similar(ch)
+    check(gc.allSatisfy { g in g.removable.allSatisfy { x in Grouping.distance(ch.first { $0.id == x }!.vector, ch.first { $0.id == g.best }!.vector) < Grouping.maxDistance } }, "never suggested if it doesn't look like the one that stays")
+    check(!gc.contains { $0.ids.contains("c0") && $0.ids.contains("c7") }, "no chain reaction")
+    let burst = (0..<30).map { k in Point(id: "r\(k)", date: Double(k), vector: featurePrint([0: 1, 1 + k: 0.1]), score: k == 17 ? 2 : 1) }
+    let gr = Grouping.similar(burst)
+    check(gr.allSatisfy { $0.ids.count <= Grouping.maximum } && gr.reduce(0) { $0 + $1.ids.count } == 30, "a large group is split without losing a photo")
+    check(gr.contains { $0.best == "r17" }, "the one with the best score is recommended")
+    var fav = burst[0..<5].map { $0 }; fav[2].isPreferred = true; fav[4].score = 9
+    check(Grouping.similar(fav).first?.best == "r2", "a favorite comes before anything else")
+    var withFaces = burst[0..<3].map { $0 }; withFaces[0].faces = 4; withFaces[1].faces = 4; withFaces[2].faces = 1; withFaces[2].score = 9
+    check(Grouping.similar(withFaces).first?.best != "r2", "not the one where someone is missing")
+    check(Grouping.similar([burst[0], Point(id: "late", date: 700, vector: burst[1].vector)]).isEmpty, "more than 10 minutes apart: not a group")
 
-    titre("Doublons")
-    let a = ElementDemo.creer(1, graine: 3, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
-    let b = ElementDemo.creer(2, graine: 3, variante: 1, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
-    verifier(Preuve.sure(Preuve.comparer(a.image(2000)!, a.image(1100)!)), "la même image, plus petite : double")
-    verifier(!Preuve.sure(Preuve.comparer(a.image(2000)!, b.image(2000)!)), "la photo suivante de la rafale : pas un double")
+    title("Duplicates")
+    let a = DemoAsset.make(1, seed: 3, variant: 0, date: Date(), video: false, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    let b = DemoAsset.make(2, seed: 3, variant: 1, date: Date(), video: false, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    check(DuplicateProof.isSure(DuplicateProof.compare(a.image(2000)!, a.image(1100)!)), "the same picture, smaller: a duplicate")
+    check(!DuplicateProof.isSure(DuplicateProof.compare(a.image(2000)!, b.image(2000)!)), "the next photo of the burst: not a duplicate")
     let g = CGContext(data: nil, width: 2000, height: 1500, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
     g.draw(a.image(2000)!, in: CGRect(x: 0, y: 0, width: 2000, height: 1500))
-    verifier(!Preuve.sure(Preuve.comparer(a.image(2000)!, g.makeImage()!)), "la version en noir et blanc : pas un double")
-    verifier(Regroupement.reunir([("a", "b"), ("b", "c"), ("x", "y")]).map(\.count).sorted() == [2, 3], "trois exemplaires réunis")
+    check(!DuplicateProof.isSure(DuplicateProof.compare(a.image(2000)!, g.makeImage()!)), "the black and white version: not a duplicate")
+    check(Grouping.merge([("a", "b"), ("b", "c"), ("x", "y")]).map(\.count).sorted() == [2, 3], "three copies merged")
 
-    titre("Jamais la dernière copie")
+    title("Never the last copy")
     let l = [a, b]
-    func c(_ presents: Set<String>, _ partants: Set<String>, _ choix: Choix?) -> Controle {
-        Bibliotheque.controler(l, reference: { $0 == a.id ? "ref" : nil }, presents: presents, partants: partants, choix: { _ in choix })
+    func c(_ present: Set<String>, _ leaving: Set<String>, _ choice: Choice?) -> DeletionCheck {
+        Library.check(l, reference: { $0 == a.id ? "ref" : nil }, present: present, leaving: leaving, choice: { _ in choice })
     }
-    verifier(c(["ref"], [], .garder).retenus.isEmpty, "l'exemplaire gardé est là : on peut supprimer")
-    verifier(c([], [], .garder).retenus.map(\.id) == [a.id] && c([], [], .garder).ok.map(\.id) == [b.id], "il a disparu : seul son double est retenu")
-    verifier(c(["ref"], ["ref"], .garder).retenus.count == 1 && c(["ref"], [], .jeter).retenus.count == 1, "il part aussi : retenu")
+    check(c(["ref"], [], .keep).heldBack.isEmpty, "the copy that stays is there: deleting is fine")
+    check(c([], [], .keep).heldBack.map(\.id) == [a.id] && c([], [], .keep).ok.map(\.id) == [b.id], "it is gone: only its duplicate is held back")
+    check(c(["ref"], ["ref"], .keep).heldBack.count == 1 && c(["ref"], [], .delete).heldBack.count == 1, "it is leaving too: held back")
 
-    titre("Choix, annuler, rétablir, supprimer")
-    let bib = Bibliotheque()
-    for _ in 0..<200 where !bib.charge || bib.mesure != nil { try await Task.sleep(for: .milliseconds(20)) }
-    let ids = Array(bib.tous.prefix(4)), avant = bib.comptes["tout"]!
-    for (k, id) in ids.enumerated() { bib.decider(id, Decision(choix: k % 2 == 0 ? .jeter : .garder)) }
-    verifier(bib.comptes["tout"] == avant - 4 && bib.bilan.aSupprimer == 2, "quatre choix comptés")
-    bib.annuler(); bib.annuler()
-    verifier(bib.choix(ids[3]) == nil && bib.choix(ids[2]) == nil && bib.choix(ids[1]) == .garder && bib.retour.ids == [ids[2]], "deux annulations, et l'on revient sur la bonne photo")
-    bib.refaire()
-    verifier(bib.choix(ids[2]) == .jeter && bib.peutRefaire && bib.peutAnnuler, "rétablir")
-    bib.decider([ids[0]: Decision(choix: .garder), ids[1]: Decision(choix: .jeter)])
-    bib.annuler()
-    verifier(bib.choix(ids[0]) == .jeter && bib.choix(ids[1]) == .garder, "un groupe s'annule d'un coup")
-    var enBase = 0
-    try bib.base.lire("SELECT COUNT(*) FROM decision") { enBase = Int($0.entier(0)) }
-    verifier(enBase == bib.decisions.count, "la base dit la même chose que l'écran")
-    let absente = "DISPARUE/L0/001"
-    bib.decider(ids[3], Decision(choix: .jeter, raison: .doublon, reference: absente))
-    let n = bib.tous.count, s = try await bib.supprimer(bib.aSupprimer)
-    verifier(s?.nombre == 2 && s?.retenus == 1 && bib.tous.count == n - 2, "deux supprimées, celle sans copie est retenue")
-    verifier(bib.choix(ids[3]) == nil && bib.asset(ids[3]) != nil, "… et remise à trier")
-    verifier(bib.journal().count == 2, "tout est dans l'historique")
-    bib.annuler()
-    verifier(bib.asset(ids[0]) == nil, "annuler après une suppression ne casse rien")
+    title("Choose, undo, redo, delete")
+    let lib = Library()
+    for _ in 0..<200 where !lib.isLoaded || lib.measuring != nil { try await Task.sleep(for: .milliseconds(20)) }
+    let ids = Array(lib.allIDs.prefix(4)), before = lib.counts["all"]!
+    for (k, id) in ids.enumerated() { lib.decide(id, Decision(choice: k % 2 == 0 ? .delete : .keep)) }
+    check(lib.counts["all"] == before - 4 && lib.pending.toDelete == 2, "four choices counted")
+    lib.undo(); lib.undo()
+    check(lib.choice(ids[3]) == nil && lib.choice(ids[2]) == nil && lib.choice(ids[1]) == .keep && lib.undone.ids == [ids[2]], "two undos, and back to the right photo")
+    lib.redo()
+    check(lib.choice(ids[2]) == .delete && lib.canRedo && lib.canUndo, "redo")
+    lib.decide([ids[0]: Decision(choice: .keep), ids[1]: Decision(choice: .delete)])
+    lib.undo()
+    check(lib.choice(ids[0]) == .delete && lib.choice(ids[1]) == .keep, "a group is undone in one go")
+    var inDatabase = 0
+    try lib.database.read("SELECT COUNT(*) FROM decision") { inDatabase = Int($0.int(0)) }
+    check(inDatabase == lib.decisions.count, "the database says the same as the screen")
+    let missingID = "GONE/L0/001"
+    lib.decide(ids[3], Decision(choice: .delete, reason: .duplicate, reference: missingID))
+    let n = lib.allIDs.count, s = try await lib.delete(lib.toDelete)
+    check(s?.count == 2 && s?.heldBack == 1 && lib.allIDs.count == n - 2, "two deleted, the one without a copy is held back")
+    check(lib.choice(ids[3]) == nil && lib.asset(ids[3]) != nil, "… and goes back to sorting")
+    check(lib.history().count == 2, "everything is in the history")
+    lib.undo()
+    check(lib.asset(ids[0]) == nil, "undo after a deletion breaks nothing")
 
-    titre("Trier par personne")
-    let pers = Personnes(), ana = Analyse()
-    ana.suivre(bib, auto: false)
-    for _ in 0..<400 where !ana.pret { try await Task.sleep(for: .milliseconds(20)) }
-    await pers.suivre(bib, ana, actif: true)
-    func demo(_ q: Set<Int>, _ ok: (Set<Int>) -> Bool) -> Set<String> { Set(bib.tous.filter { ok(Set((bib.asset($0) as! ElementDemo).gens)) }) }
-    // à quel personnage dessiné correspond chaque personne trouvée ?
-    func qui(_ g: Int) -> String? { pers.liste.first { $0.photos == demo([g]) { $0.contains(g) } }?.id }
-    let emma = qui(0), noah = qui(1)
-    verifier(emma != nil && noah != nil, "chaque personne a exactement ses photos")
+    title("Sort by person")
+    let people = People(), analysis = Analysis()
+    analysis.update(lib, auto: false)
+    for _ in 0..<400 where !analysis.isReady { try await Task.sleep(for: .milliseconds(20)) }
+    await people.update(lib, analysis, isActive: true)
+    func demo(_ q: Set<Int>, _ ok: (Set<Int>) -> Bool) -> Set<String> { Set(lib.allIDs.filter { ok(Set((lib.asset($0) as! DemoAsset).cast)) }) }
+    // which drawn character does each person found match?
+    func who(_ g: Int) -> String? { people.list.first { $0.photos == demo([g]) { $0.contains(g) } }?.id }
+    let emma = who(0), noah = who(1)
+    check(emma != nil && noah != nil, "each person has exactly their own photos")
     if let emma, let noah {
-        verifier(Set(bib.ids(.personnes([emma, noah], .ensemble))) == demo([0, 1]) { $0.isSuperset(of: [0, 1]) }, "deux personnes ensemble")
-        verifier(Set(bib.ids(.personnes([emma, noah], .seules))) == demo([0, 1]) { $0 == [0, 1] }, "elles seulement, personne d'autre")
-        verifier(Set(bib.ids(.personnes([emma, noah], .uneAuMoins))) == demo([0, 1]) { !$0.isDisjoint(with: [0, 1]) }, "au moins l'une des deux")
-        verifier(Set(bib.ids(.personnes([emma], .seules))) == demo([0]) { $0 == [0] }, "quelqu'un seul sur la photo")
-        verifier(bib.file(.tout, Filtre(visages: .aucun)).isEmpty, "une photo pas encore analysée ne passe pas pour une photo sans personne")
-        verifier([NombreVisages.un, .deux, .groupe].allSatisfy { v in Set(bib.file(.tout, Filtre(visages: v))) == Set(bib.tous.filter { id in bib.choix(id) == nil && bib.asset(id)!.mediaType == .image && v.accepte((bib.asset(id) as! ElementDemo).gens.count) }) }, "le filtre par nombre de visages ne garde que les bonnes photos")
-        verifier(bib.comptes(Filtre())["p" + emma] == bib.reste(.personnes([emma], .ensemble), Filtre()), "le nombre affiché est celui que l'on triera")
-        pers.nommer(emma, " Emma ", bib)
-        verifier(bib.titre(.personnes([emma], .ensemble)) == "Emma", "le nom devient le titre du tri")
-        let union = Set(bib.ids(.personnes([emma, noah], .uneAuMoins)))
-        let reste = pers.reunir([noah, emma], bib)
-        verifier(reste == emma && pers.personne(emma)?.photos == union && pers.personne(noah) == nil && pers.personne(emma)?.nom == "Emma", "deux groupes réunis : une seule personne, avec son nom")
-        let relu = Personnes()
-        await relu.suivre(bib, ana, actif: true)
-        verifier(relu.personne(emma)?.photos == union && relu.personne(emma)?.nom == "Emma", "tout se retrouve au prochain lancement")
+        check(Set(lib.ids(.people([emma, noah], .together))) == demo([0, 1]) { $0.isSuperset(of: [0, 1]) }, "two people together")
+        check(Set(lib.ids(.people([emma, noah], .onlyThem))) == demo([0, 1]) { $0 == [0, 1] }, "only them, nobody else")
+        check(Set(lib.ids(.people([emma, noah], .anyOfThem))) == demo([0, 1]) { !$0.isDisjoint(with: [0, 1]) }, "at least one of the two")
+        check(Set(lib.ids(.people([emma], .onlyThem))) == demo([0]) { $0 == [0] }, "someone alone on the photo")
+        check(lib.queue(.all, Filter(faces: .noOne)).isEmpty, "a photo not analyzed yet doesn't pass for a photo with nobody")
+        check([FaceCount.one, .two, .group].allSatisfy { v in Set(lib.queue(.all, Filter(faces: v))) == Set(lib.allIDs.filter { id in lib.choice(id) == nil && lib.asset(id)!.mediaType == .image && v.accepts((lib.asset(id) as! DemoAsset).cast.count) }) }, "the filter by number of faces only keeps the right photos")
+        check(lib.counts(Filter())["p" + emma] == lib.remaining(.people([emma], .together), Filter()), "the number shown is the number to sort")
+        people.rename(emma, " Emma ", lib)
+        check(lib.title(.people([emma], .together)) == "Emma", "the name becomes the title of the sorting page")
+        let union = Set(lib.ids(.people([emma, noah], .anyOfThem)))
+        let survivor = people.merge([noah, emma], lib)
+        check(survivor == emma && people.person(emma)?.photos == union && people.person(noah) == nil && people.person(emma)?.name == "Emma", "two groups merged: a single person, with their name")
+        let readBack = People()
+        await readBack.update(lib, analysis, isActive: true)
+        check(readBack.person(emma)?.photos == union && readBack.person(emma)?.name == "Emma", "everything is still there at the next launch")
     }
-    pers.effacer(bib)
-    verifier(pers.liste.isEmpty && bib.gens.photos.isEmpty, "effacer oublie tout")
+    people.erase(lib)
+    check(people.list.isEmpty && lib.peopleIndex.photos.isEmpty, "erasing forgets everything")
 
-    titre("Versions préparées")
-    let reg = Reglage(qualite: 70, cote: 0)
-    let p = Pret(id: a.id, fichier: D, anime: nil, nom: "x", video: false, avant: 10, apres: 5, signature: "s1", reglage: reg)
-    let ok = Decision(choix: .compresser, reglage: reg)
-    verifier(Atelier.valable(p, present: true, decision: ok, signature: "s1"), "inchangée : on peut remplacer")
-    verifier(!Atelier.valable(p, present: true, decision: ok, signature: "s2"), "retouchée depuis dans Photos : refusée")
-    verifier(!Atelier.valable(p, present: true, decision: Decision(choix: .compresser, reglage: Reglage(qualite: 40, cote: 0)), signature: "s1"), "réglage changé : refusée")
-    verifier(!Atelier.valable(p, present: true, decision: Decision(choix: .garder), signature: "s1"), "choix changé : refusée")
+    title("Prepared versions")
+    let reg = CompressionSetting(quality: 70, maxSide: 0)
+    let p = PreparedItem(id: a.id, file: D, motion: nil, name: "x", video: false, before: 10, after: 5, signature: "s1", setting: reg)
+    let ok = Decision(choice: .compress, setting: reg)
+    check(CompressionJob.isStillValid(p, present: true, decision: ok, signature: "s1"), "unchanged: it can be replaced")
+    check(!CompressionJob.isStillValid(p, present: true, decision: ok, signature: "s2"), "edited in Photos since: refused")
+    check(!CompressionJob.isStillValid(p, present: true, decision: Decision(choice: .compress, setting: CompressionSetting(quality: 40, maxSide: 0)), signature: "s1"), "setting changed: refused")
+    check(!CompressionJob.isStillValid(p, present: true, decision: Decision(choice: .keep), signature: "s1"), "choice changed: refused")
 
-    titre("Préparer puis remplacer")
-    let at = Atelier(), lives = bib.tous.compactMap { bib.asset($0) }.filter { bib.fiche($0).live > 0 && bib.choix($0) == nil }.prefix(3)
-    for x in lives { bib.decider(x.id, Decision(choix: .compresser, reglage: .fixe)) }
-    let prevu = bib.bilan.gain
-    at.verifier(bib)
-    at.lancer(bib)
-    for _ in 0..<400 where at.etat != .repos { try await Task.sleep(for: .milliseconds(20)) }
-    verifier(at.prets.count == 3 && at.erreurs.isEmpty && at.gainPret == prevu, "trois éléments préparés, gain annoncé exact")
-    bib.decider(lives[0].id, Decision(choix: .garder))
-    at.verifier(bib)
-    verifier(at.prets.count == 2, "un avis changé retire la version préparée")
-    let fait = try await at.remplacer(bib)
-    verifier(fait?.nombre == 2 && at.prets.isEmpty && bib.aCompresser.isEmpty, "les deux autres sont remplacées")
-    verifier(try FileManager.default.contentsOfDirectory(atPath: Compresseur.dossier.path).isEmpty, "aucun fichier oublié sur le disque")
+    title("Prepare, then replace")
+    let at = CompressionJob(), lives = lib.allIDs.compactMap { lib.asset($0) }.filter { lib.sizes($0).live > 0 && lib.choice($0) == nil }.prefix(3)
+    for x in lives { lib.decide(x.id, Decision(choice: .compress, setting: .still)) }
+    let expected = lib.pending.gain
+    at.discardStale(lib)
+    at.start(lib)
+    for _ in 0..<400 where at.status != .idle { try await Task.sleep(for: .milliseconds(20)) }
+    check(at.readyItems.count == 3 && at.failures.isEmpty && at.readyGain == expected, "three items prepared, the announced gain is exact")
+    lib.decide(lives[0].id, Decision(choice: .keep))
+    at.discardStale(lib)
+    check(at.readyItems.count == 2, "a change of mind drops the prepared version")
+    let done = try await at.replace(lib)
+    check(done?.count == 2 && at.readyItems.isEmpty && lib.toCompress.isEmpty, "the other two are replaced")
+    check(try FileManager.default.contentsOfDirectory(atPath: Compressor.folder.path).isEmpty, "no file left behind on disk")
 
-    titre("Suggestions")
-    func info(_ id: String, n: Double, garde: Bool = false, protege: Bool = false, capture: Bool = false, jours: Double = 400) -> Suggestions.Info {
-        .init(id: id, m: Mesures(n: n, l: 0.5, c: 0.2, e: 0.3), v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-jours * 86400), capture: capture, protege: protege, garde: garde)
+    title("Suggestions")
+    func info(_ id: String, n: Double, isKept: Bool = false, isProtected: Bool = false, isScreenshot: Bool = false, days: Double = 400) -> Suggestions.Info {
+        .init(id: id, measures: Measures(sharpness: n, light: 0.5, contrast: 0.2, aesthetics: 0.3), vector: featurePrint([1: 1]), video: false, duration: 0, date: Date().addingTimeInterval(-days * 86400), isScreenshot: isScreenshot, isProtected: isProtected, isKept: isKept)
     }
-    let (su, _, appris) = Suggestions.calculer([info("floue", n: 3), info("nette", n: 40), info("favorite", n: 3, protege: true), info("gardee", n: 3, garde: true), info("groupe", n: 3), info("vieille", n: 30, capture: true), info("neuve", n: 30, capture: true, jours: 3)], exclus: ["groupe"], base: b2)
-    verifier(su[.floue] == ["floue"] && !appris, "seulement la floue : ni favorite, ni déjà gardée, ni membre d'un groupe")
-    verifier(su[.capture] == ["vieille"], "une capture d'écran récente n'est pas proposée")
+    let (su, _, learned) = Suggestions.compute([info("blurry", n: 3), info("sharp", n: 40), info("favorite", n: 3, isProtected: true), info("kept", n: 3, isKept: true), info("group", n: 3), info("old", n: 30, isScreenshot: true), info("new", n: 30, isScreenshot: true, days: 3)], excluded: ["group"], database: b2)
+    check(su[.blurry] == ["blurry"] && !learned, "only the blurry one: no favorite, nothing already kept, no member of a group")
+    check(su[.screenshot] == ["old"], "a recent screenshot isn't suggested")
 
-    var lettre = Mesures(n: 30, l: 0.5, c: 0.2, e: 0.3); lettre.s = ["handwriting": 0.2]; lettre.t = 80; lettre.f = 0.6
-    var imprime = lettre; imprime.f = 0.95
-    var diapo = Mesures(n: 30, l: 0.5, c: 0.2, e: 0.3); diapo.s = ["television": 0.5]; diapo.t = 60
-    verifier(lettre.manuscrit && !imprime.manuscrit, "un texte difficile à lire tranche : écrit à la main, ou imprimé")
-    verifier(diapo.diapo && !lettre.diapo && Predicteur.nature(diapo) == .diapo, "une diapo prise en photo est reconnue")
-    var vieuxCalcul = lettre; vieuxCalcul.f = nil
-    verifier(vieuxCalcul.manuscritDouteux && !lettre.manuscritDouteux, "seules les photos douteuses sont relues")
-    let (sn, pn, _) = Suggestions.calculer([.init(id: "lettre", m: lettre, v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-400 * 86400), capture: false, protege: false, garde: false),
-                                            .init(id: "protegee", m: lettre, v: empreinte([1: 1]), video: false, duree: 0, date: Date().addingTimeInterval(-400 * 86400), capture: false, protege: true, garde: false)], exclus: [], base: b2)
-    verifier(sn[.manuscrit] == ["lettre"] && pn["lettre"]! <= Predicteur.seuil, "une lettre est montrée, pas cochée d'avance, et jamais si elle est protégée")
+    var letter = Measures(sharpness: 30, light: 0.5, contrast: 0.2, aesthetics: 0.3); letter.topics = ["handwriting": 0.2]; letter.letters = 80; letter.textConfidence = 0.6
+    var printed = letter; printed.textConfidence = 0.95
+    var slidePhoto = Measures(sharpness: 30, light: 0.5, contrast: 0.2, aesthetics: 0.3); slidePhoto.topics = ["television": 0.5]; slidePhoto.letters = 60
+    check(letter.isHandwriting && !printed.isHandwriting, "a text that is hard to read settles it: handwritten, or printed")
+    check(slidePhoto.isSlide && !letter.isSlide && Predictor.contentKind(slidePhoto) == .slide, "a photo of a slide is recognized")
+    var oldMeasures = letter; oldMeasures.textConfidence = nil
+    check(oldMeasures.isHandwritingUnsure && !letter.isHandwritingUnsure, "only unsure photos are read again")
+    let (sn, pn, _) = Suggestions.compute([.init(id: "letter", measures: letter, vector: featurePrint([1: 1]), video: false, duration: 0, date: Date().addingTimeInterval(-400 * 86400), isScreenshot: false, isProtected: false, isKept: false),
+                                            .init(id: "protected", measures: letter, vector: featurePrint([1: 1]), video: false, duration: 0, date: Date().addingTimeInterval(-400 * 86400), isScreenshot: false, isProtected: true, isKept: false)], excluded: [], database: b2)
+    check(sn[.handwriting] == ["letter"] && pn["letter"]! <= Predictor.threshold, "a letter is shown, not checked in advance, and never if it is protected")
 
-    titre("Place prise")
+    title("Space taken")
     let T = PHAssetResourceType.self
-    let f = Fiche([(T.photo.rawValue, 3_000, false), (T.pairedVideo.rawValue, 2_000, false), (T.fullSizePhoto.rawValue, 4_000, false), (T.fullSizePairedVideo.rawValue, 1_500, false), (T.adjustmentData.rawValue, 10, false)], video: false)
-    verifier(f.total == 10_510 && f.live == 1_500 && f.cache == 5_010, "Live Photo retouchée : animation et original caché")
-    verifier(f.animations == 3_500 && f.octets(.photo, .fullSizePhoto) == 7_000, "une Live Photo retouchée a deux animations : les deux partent")
-    let w = Fiche([(T.photo.rawValue, 14_000, false), (T.alternatePhoto.rawValue, 33_000, true)], video: false)
-    verifier(w.raw == 33_000 && w.jpeg == 14_000 && w.cache == 0, "RAW + JPEG")
-    verifier(Compresseur.estimer(a, Reglage(qualite: 100, cote: 0, garde: .jpeg), w) == 14_000, "ne garder que le JPEG")
+    let f = FileSizes([(T.photo.rawValue, 3_000, false), (T.pairedVideo.rawValue, 2_000, false), (T.fullSizePhoto.rawValue, 4_000, false), (T.fullSizePairedVideo.rawValue, 1_500, false), (T.adjustmentData.rawValue, 10, false)], video: false)
+    check(f.total == 10_510 && f.live == 1_500 && f.hiddenOriginal == 5_010, "edited Live Photo: motion and hidden original")
+    check(f.motions == 3_500 && f.bytes(.photo, .fullSizePhoto) == 7_000, "an edited Live Photo has two motions: both go away")
+    let w = FileSizes([(T.photo.rawValue, 14_000, false), (T.alternatePhoto.rawValue, 33_000, true)], video: false)
+    check(w.raw == 33_000 && w.jpeg == 14_000 && w.hiddenOriginal == 0, "RAW + JPEG")
+    check(Compressor.estimate(a, CompressionSetting(quality: 100, maxSide: 0, keptFile: .jpeg), w) == 14_000, "keep only the JPEG")
 
-    titre("Compresser une photo")
-    let src = D.appendingPathComponent("source.heic"), sortie = D.appendingPathComponent("sortie.heic"), im = a.image(4032)!
+    title("Demo")
+    let sameA = DemoAsset.make(1, seed: 3, variant: 0, date: Date(), video: false, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    check(a == sameA && a != b && Set([a, sameA, b]).count == 2, "two fake photos can be compared without crashing the app")
+    check(Storage.folder.path.contains("PhotoSort-demo"), "tests don't write to the real choices")
+}
+
+/// Compressing photos: lighter, and nothing silently lost.
+@MainActor func checkPhotos() async throws {
+    let a = DemoAsset.make(1, seed: 3, variant: 0, date: Date(), video: false, portrait: false, subtypes: [], favorite: false, sizes: FileSizes())
+    title("Compressing a photo")
+    let src = D.appendingPathComponent("source.heic"), output = D.appendingPathComponent("output.heic"), im = a.image(4032)!
     let dst = CGImageDestinationCreateWithURL(src as CFURL, "public.heic" as CFString, 1, nil)!
     CGImageDestinationAddImage(dst, im, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
-    // une fausse carte de profondeur, comme celle d'un portrait
+    // a fake depth map, like that of a portrait
     var pb: CVPixelBuffer?
     CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_DisparityFloat16, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pb)
     var type: NSString?
     if let pb, let dd = try? AVDepthData(fromDictionaryRepresentation: [kCGImageAuxiliaryDataInfoData as String: Data(count: 320 * 240 * 2), kCGImageAuxiliaryDataInfoDataDescription as String: ["PixelFormat": Int(CVPixelBufferGetPixelFormatType(pb)), "Width": 320, "Height": 240, "BytesPerRow": 640]] as [AnyHashable: Any]),
        let rep = dd.dictionaryRepresentation(forAuxiliaryDataType: &type), let type { CGImageDestinationAddAuxiliaryDataInfo(dst, type, rep as CFDictionary) }
     CGImageDestinationFinalize(dst)
-    verifier(Compresseur.contenu(src).contains("depth"), "(photo d'essai avec une profondeur)")
-    let avantO = Atelier.octets(src), apresO = try Compresseur.encoderPhoto(src, q: 70, cote: 0, octets: avantO, sortie: sortie)
-    verifier(apresO < avantO && Compresseur.contenu(sortie).contains("depth"), "plus légère, et la profondeur du portrait est gardée")
-    verifier((try? Compresseur.verifier(photo: sortie, original: src, cote: 0)) != nil, "le contrôle l'accepte")
-    let nu = D.appendingPathComponent("nu.heic"), dn = CGImageDestinationCreateWithURL(nu as CFURL, "public.heic" as CFString, 1, nil)!
+    check(Compressor.extras(src).contains("depth"), "(test photo with a depth map)")
+    let beforeBytes = CompressionJob.bytes(src), afterBytes = try Compressor.encodePhoto(src, q: 70, maxSide: 0, bytes: beforeBytes, output: output)
+    check(afterBytes < beforeBytes && Compressor.extras(output).contains("depth"), "lighter, and the portrait depth is kept")
+    check((try? Compressor.verify(photo: output, original: src, maxSide: 0)) != nil, "the check accepts it")
+    let bare = D.appendingPathComponent("bare.heic"), dn = CGImageDestinationCreateWithURL(bare as CFURL, "public.heic" as CFString, 1, nil)!
     CGImageDestinationAddImage(dn, im, nil); CGImageDestinationFinalize(dn)
-    verifier((try? Compresseur.verifier(photo: nu, original: src, cote: 0)) == nil, "sans la profondeur, le contrôle refuse")
-    _ = try Compresseur.encoderPhoto(src, q: 60, cote: 2560, octets: avantO, sortie: sortie)
-    verifier((try? Compresseur.verifier(photo: sortie, original: src, cote: 2560)) != nil && Compresseur.dimensions(sortie)?.0 == 2560, "réduite à la bonne taille")
-    // date, lieu, appareil, légende, et des réglages Lightroom que l'encodeur d'Apple oublie de lui-même
-    let riche = D.appendingPathComponent("riche.jpg"), md = CGImageMetadataCreateMutable()
+    check((try? Compressor.verify(photo: bare, original: src, maxSide: 0)) == nil, "without the depth, the check refuses")
+    _ = try Compressor.encodePhoto(src, q: 60, maxSide: 2560, bytes: beforeBytes, output: output)
+    check((try? Compressor.verify(photo: output, original: src, maxSide: 2560)) != nil && Compressor.dimensions(output)?.0 == 2560, "reduced to the right size")
+    // date, place, camera, caption, and Lightroom settings that Apple's encoder forgets by itself
+    let rich = D.appendingPathComponent("rich.jpg"), md = CGImageMetadataCreateMutable()
     CGImageMetadataRegisterNamespaceForPrefix(md, "http://ns.adobe.com/camera-raw-settings/1.0/" as CFString, "crs" as CFString, nil)
     CGImageMetadataSetValueWithPath(md, nil, "crs:Exposure2012" as CFString, "+0.35" as CFString)
     CGImageMetadataSetValueWithPath(md, nil, "xmp:Rating" as CFString, "4" as CFString)
-    let p0: [CFString: Any] = [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true, kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:01 10:20:30", kCGImagePropertyExifLensModel: "Essai 28mm"],
+    let p0: [CFString: Any] = [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true, kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:01 10:20:30", kCGImagePropertyExifLensModel: "Test 28mm"],
                                kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.85, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 2.35, kCGImagePropertyGPSLongitudeRef: "E"],
-                               kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Essai", kCGImagePropertyTIFFModel: "Un"], kCGImageDestinationLossyCompressionQuality: 0.95]
-    let brut = D.appendingPathComponent("brut.jpg"), dr = CGImageDestinationCreateWithURL(brut as CFURL, "public.jpeg" as CFString, 1, nil)!
+                               kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Test", kCGImagePropertyTIFFModel: "One"], kCGImageDestinationLossyCompressionQuality: 0.95]
+    let plain = D.appendingPathComponent("plain.jpg"), dr = CGImageDestinationCreateWithURL(plain as CFURL, "public.jpeg" as CFString, 1, nil)!
     CGImageDestinationAddImage(dr, im, p0.filter { $0.key != kCGImageDestinationMetadata && $0.key != kCGImageDestinationMergeMetadata } as CFDictionary); CGImageDestinationFinalize(dr)
-    let sr = CGImageSourceCreateWithURL(brut as CFURL, nil)!, dj = CGImageDestinationCreateWithURL(riche as CFURL, "public.jpeg" as CFString, 1, nil)!
+    let sr = CGImageSourceCreateWithURL(plain as CFURL, nil)!, dj = CGImageDestinationCreateWithURL(rich as CFURL, "public.jpeg" as CFString, 1, nil)!
     CGImageDestinationCopyImageSource(dj, sr, [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true] as CFDictionary, nil)
-    verifier(Compresseur.metadonnees(riche).keys.contains("XMP.crs:Exposure2012") && Compresseur.metadonnees(riche)["GPS.Latitude"] != nil, "(photo d'essai avec date, lieu et réglages)")
-    _ = try Compresseur.encoderPhoto(riche, q: 70, cote: 0, octets: Atelier.octets(riche), sortie: sortie)
-    verifier(Compresseur.informationsPerdues(sortie, riche).isEmpty && (try? Compresseur.verifier(photo: sortie, original: riche, cote: 0)) != nil, "toutes les informations suivent, réglages Lightroom compris")
-    verifier((try? Compresseur.verifier(photo: nu, original: riche, cote: 0)) == nil, "sans la date ni le lieu, le contrôle refuse")
-    let bon = Compresseur.ressemblance(im, im), autre = Compresseur.ressemblance(im, ElementDemo.creer(9, graine: 8, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche()).image(4032)!)
-    print("       (mesuré : \(Int(bon)) et \(Int(autre)))")
-    verifier(bon > 99.9 && autre < bon - 3 && Compresseur.note(bon).niveau == 0, "la qualité mesurée distingue l'original d'une autre image")
+    check(Compressor.imageMetadata(rich).keys.contains("XMP.crs:Exposure2012") && Compressor.imageMetadata(rich)["GPS.Latitude"] != nil, "(test photo with date, place and settings)")
+    _ = try Compressor.encodePhoto(rich, q: 70, maxSide: 0, bytes: CompressionJob.bytes(rich), output: output)
+    check(Compressor.lostInformation(output, rich).isEmpty && (try? Compressor.verify(photo: output, original: rich, maxSide: 0)) != nil, "all the information follows, Lightroom settings included")
+    check((try? Compressor.verify(photo: bare, original: rich, maxSide: 0)) == nil, "without the date and place, the check refuses")
+    let good = Compressor.similarity(im, im), other = Compressor.similarity(im, DemoAsset.make(9, seed: 8, variant: 0, date: Date(), video: false, portrait: false, subtypes: [], favorite: false, sizes: FileSizes()).image(4032)!)
+    print("       (measured: \(Int(good)) and \(Int(other)))")
+    check(good > 99.9 && other < good - 3 && Compressor.grade(good).level == 0, "the measured quality tells the original from another picture")
 
-    let nue = Compresseur.exifManquant(nu, date: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z"), capture: true)
-    _ = try Compresseur.encoderPhoto(nu, q: 60, cote: 0, octets: Atelier.octets(nu), sortie: sortie, exif: nue)
-    let relu = Compresseur.metadonnees(sortie), local = DateFormatter()
+    let extraExif = Compressor.missingExif(bare, date: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z"), isScreenshot: true)
+    _ = try Compressor.encodePhoto(bare, q: 60, maxSide: 0, bytes: CompressionJob.bytes(bare), output: output, exif: extraExif)
+    let readBack = Compressor.imageMetadata(output), local = DateFormatter()
     local.locale = Locale(identifier: "en_US_POSIX"); local.dateFormat = "yyyy:MM:dd HH:mm:ssxxx"
-    verifier((relu["Exif.DateTimeOriginal"] ?? "") + (relu["Exif.OffsetTimeOriginal"] ?? "") == local.string(from: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z")!) && relu["Exif.UserComment"] == "Screenshot", "sans date dans le fichier : celle de Photos y est écrite, avec le fuseau de ce jour-là")
-    verifier(Compresseur.exifManquant(sortie, date: Date(), capture: true).isEmpty, "une date déjà là n'est jamais remplacée")
-    let gif = D.appendingPathComponent("anime.gif"), dg = CGImageDestinationCreateWithURL(gif as CFURL, "com.compuserve.gif" as CFString, 2, nil)!
+    check((readBack["Exif.DateTimeOriginal"] ?? "") + (readBack["Exif.OffsetTimeOriginal"] ?? "") == local.string(from: ISO8601DateFormatter().date(from: "2024-07-01T18:11:29Z")!) && readBack["Exif.UserComment"] == "Screenshot", "no date in the file: the one from Photos is written, with the time zone of that day")
+    check(Compressor.missingExif(output, date: Date(), isScreenshot: true).isEmpty, "a date that is already there is never replaced")
+    let gif = D.appendingPathComponent("animated.gif"), dg = CGImageDestinationCreateWithURL(gif as CFURL, "com.compuserve.gif" as CFString, 2, nil)!
     CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationAddImage(dg, a.image(200)!, nil); CGImageDestinationFinalize(dg)
-    verifier((try? Compresseur.encoderPhoto(gif, q: 70, cote: 0, octets: 1_000_000, sortie: sortie)) == nil, "une image animée est refusée, pas figée")
+    check((try? Compressor.encodePhoto(gif, q: 70, maxSide: 0, bytes: 1_000_000, output: output)) == nil, "an animated picture is refused, not frozen")
 
-    // deux blocs XMP dans un JPEG, comme ceux que Lightroom puis Apple y laissent : ImageIO ne lit que le second
-    let deux = D.appendingPathComponent("deux.jpg"), dd2 = CGImageDestinationCreateWithURL(deux as CFURL, "public.jpeg" as CFString, 1, nil)!
+    // two XMP blocks in a JPEG, like the ones Lightroom then Apple leave there: ImageIO only reads the second
+    let two = D.appendingPathComponent("two.jpg"), dd2 = CGImageDestinationCreateWithURL(two as CFURL, "public.jpeg" as CFString, 1, nil)!
     CGImageDestinationAddImage(dd2, im, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary); CGImageDestinationFinalize(dd2)
-    func bloc(_ x: String) -> Data {
+    func block(_ x: String) -> Data {
         let t = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + Data("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \(x)/></rdf:RDF></x:xmpmeta>".utf8)
         return Data([0xFF, 0xE1, UInt8((t.count + 2) >> 8), UInt8((t.count + 2) & 255)]) + t
     }
-    var assemble = try Data(contentsOf: deux)
-    assemble.insert(contentsOf: bloc("xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"+1.95\"") + bloc("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:CreatorTool=\"Essai\""), at: 2)
-    try assemble.write(to: deux)
-    _ = try Compresseur.encoderPhoto(deux, q: 60, cote: 0, octets: Atelier.octets(deux), sortie: sortie)
-    let gardees = Compresseur.metadonnees(sortie)
-    verifier(gardees["XMP.crs:Exposure2012"] != nil && gardees["XMP.xmp:CreatorTool"] != nil, "réglages Lightroom gardés, même dans un bloc qu'ImageIO ne lit pas")
-    verifier((try? Compresseur.verifier(photo: sortie, original: deux, cote: 0)) != nil, "… et le contrôle l'accepte")
-    _ = try Compresseur.heic(deux, qualite: 0.5, cote: 0, sortie: sortie)
-    verifier((try? Compresseur.verifier(photo: sortie, original: deux, cote: 0)) == nil, "… mais refuse s'ils manquent")
+    var combined = try Data(contentsOf: two)
+    combined.insert(contentsOf: block("xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"+1.95\"") + block("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:CreatorTool=\"Test\""), at: 2)
+    try combined.write(to: two)
+    _ = try Compressor.encodePhoto(two, q: 60, maxSide: 0, bytes: CompressionJob.bytes(two), output: output)
+    let keptInfo = Compressor.imageMetadata(output)
+    check(keptInfo["XMP.crs:Exposure2012"] != nil && keptInfo["XMP.xmp:CreatorTool"] != nil, "Lightroom settings kept, even in a block ImageIO doesn't read")
+    check((try? Compressor.verify(photo: output, original: two, maxSide: 0)) != nil, "… and the check accepts it")
+    _ = try Compressor.heic(two, quality: 0.5, maxSide: 0, output: output)
+    check((try? Compressor.verify(photo: output, original: two, maxSide: 0)) == nil, "… but refuses if they are missing")
 
-    titre("Compresser une vidéo")
+}
+
+/// Compressing videos.
+@MainActor func checkVideos() async throws {
+    title("Compressing a video")
     let v = D.appendingPathComponent("v.mov"), v2 = D.appendingPathComponent("v2.mov")
-    let objectif = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
-    func filmer(_ v: URL, infos: Bool) async throws {
+    let lensKey = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
+    func recordMovie(_ v: URL, withInfo: Bool) async throws {
         let e = try AVAssetWriter(outputURL: v, fileType: .mov)
         let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 1920, AVVideoHeightKey: 1080, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000]])
         let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 1920, kCVPixelBufferHeightKey as String: 1080])
         func info(_ id: AVMetadataIdentifier, _ v: String) -> AVMetadataItem { let m = AVMutableMetadataItem(); m.identifier = id; m.value = v as NSString; m.dataType = kCMMetadataBaseDataType_UTF8 as String; return m }
-        if infos { e.metadata = [info(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200")] }
-        if infos { x.metadata = [info(objectif, "Objectif d'essai")] }
+        if withInfo { e.metadata = [info(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200")] }
+        if withInfo { x.metadata = [info(lensKey, "Test lens")] }
         e.add(x); e.startWriting(); e.startSession(atSourceTime: .zero)
         for k in 0..<45 {
             while !x.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
@@ -408,33 +479,33 @@ func empreinte(_ x: [Int: Float]) -> [Float] {
         }
         x.markAsFinished(); await e.finishWriting()
     }
-    try await filmer(v, infos: true)
-    try await Compresseur.encoderVideo(v, q: 50, cote: 1280, sortie: v2, avance: { _ in })
-    let i2 = try await Compresseur.infos(v2)
-    verifier(i2.l == 1280 && abs(i2.duree - 1.5) < 0.1, "réduite en 720p, durée entière, toutes les images relues")
-    verifier(DatesVideo.lire(v2) == UInt64(ISO8601DateFormatter().date(from: "2025-05-09T23:58:21Z")!.timeIntervalSince1970 + DatesVideo.depuis1904), "la date interne est celle de la prise de vue, pas de la compression")
-    let pv2 = try await AVURLAsset(url: v2).loadTracks(withMediaType: .video).first!, gardes = try await pv2.load(.metadata)
-    verifier(gardes.contains { $0.identifier == objectif && $0.stringValue == "Objectif d'essai" }, "le nom de l'objectif est gardé")
-    try DatesVideo.poser(0, dans: v2)
-    let relue: Void? = try? await Compresseur.verifier(video: v2, original: AVURLAsset(url: v), images: 45, son: false)
-    verifier(DatesVideo.lire(v2) == 0 && relue != nil, "changer la date ne touche pas à l'image")
-    let muette = D.appendingPathComponent("muette.mov")
-    try await filmer(muette, infos: false)
-    let vide: Void? = try? await Compresseur.verifier(video: muette, original: AVURLAsset(url: v), images: 45, son: false)
-    verifier(vide == nil, "date ou objectif absents du résultat : refusée, l'original reste")
-    let coupee = AVURLAsset(url: v2)
-    verifier((try? await Compresseur.verifier(video: v2, original: coupee, images: 200, son: false)) == nil, "des images manquent : refusée")
-
-    titre("Démonstration")
-    let memeA = ElementDemo.creer(1, graine: 3, variante: 0, date: Date(), video: false, portrait: false, genres: [], favori: false, fiche: Fiche())
-    verifier(a == memeA && a != b && Set([a, memeA, b]).count == 2, "deux fausses photos se comparent sans arrêter l'app")
-    verifier(Stockage.dossier.path.contains("PhotoSort-demo"), "les essais n'écrivent pas dans les vrais choix")
+    try await recordMovie(v, withInfo: true)
+    try await Compressor.encodeVideo(v, q: 50, maxSide: 1280, output: v2, onProgress: { _ in })
+    let i2 = try await Compressor.videoInfo(v2)
+    check(i2.w == 1280 && abs(i2.duration - 1.5) < 0.1, "reduced to 720p, full length, every frame read back")
+    check(MovieDates.read(v2) == UInt64(ISO8601DateFormatter().date(from: "2025-05-09T23:58:21Z")!.timeIntervalSince1970 + MovieDates.since1904), "the internal date is when it was taken, not compressed")
+    let pv2 = try await AVURLAsset(url: v2).loadTracks(withMediaType: .video).first!, keptMetadata = try await pv2.load(.metadata)
+    check(keptMetadata.contains { $0.identifier == lensKey && $0.stringValue == "Test lens" }, "the lens name is kept")
+    try MovieDates.write(0, in: v2)
+    let reread: Void? = try? await Compressor.verify(video: v2, original: AVURLAsset(url: v), images: 45, sound: false)
+    check(MovieDates.read(v2) == 0 && reread != nil, "changing the date doesn't touch the picture")
+    let bareMovie = D.appendingPathComponent("bare.mov")
+    try await recordMovie(bareMovie, withInfo: false)
+    let bareResult: Void? = try? await Compressor.verify(video: bareMovie, original: AVURLAsset(url: v), images: 45, sound: false)
+    check(bareResult == nil, "date or lens missing from the result: refused, the original stays")
+    let truncated = AVURLAsset(url: v2)
+    check((try? await Compressor.verify(video: v2, original: truncated, images: 200, sound: false)) == nil, "missing frames: refused")
 }
 
 Task { @MainActor in
-    do { try await tout() } catch { rates += 1; print("  RATÉ \(error)") }
+    let part = CommandLine.arguments.last ?? ""
+    do {
+        if part != "photos" && part != "videos" { try await checkChoices() }
+        if part != "choices" && part != "videos" { try await checkPhotos() }
+        if part != "choices" && part != "photos" { try await checkVideos() }
+    } catch { failures += 1; print("  FAIL \(error)") }
     try? FileManager.default.removeItem(at: D)
-    print("\n\(faits) vérifications, \(rates) ratée\(rates > 1 ? "s" : "")")
-    exit(rates == 0 ? 0 : 1)
+    print("\n\(checks) checks, \(failures) failed\(failures > 1 ? "s" : "")")
+    exit(failures == 0 ? 0 : 1)
 }
 RunLoop.main.run()
