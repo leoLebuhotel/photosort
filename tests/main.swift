@@ -175,6 +175,21 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     for _ in 0..<3 { freshLib.undo() }
     check(freshLib.decisions.isEmpty && freshLib.pending.space == 0 && freshLib.librarySize?.sorted == 0, "undoing everything goes back to zero")
 
+    title("Already kept")
+    let some = Array(freshLib.allIDs.prefix(5))
+    freshLib.decide(Dictionary(uniqueKeysWithValues: some.map { ($0, Decision?.some(Decision(choice: .keep))) }))
+    check(freshLib.queue(.kept, Filter()) == some && freshLib.queue(.kept, Filter(order: .oldest)) == some.reversed(), "the page shows what was kept, in the chosen order")
+    freshLib.decide([some[0]: Decision(choice: .delete), some[1]: Decision(choice: .delete), some[2]: Decision?.none])
+    check(freshLib.queue(.kept, Filter()) == Array(some[3...]) && freshLib.pending.toDelete == 2 && freshLib.choice(some[2]) == nil, "several decisions changed at once leave it")
+    freshLib.undo()
+    check(freshLib.queue(.kept, Filter()) == some, "… and a single undo brings them all back")
+    let three = some.prefix(3).compactMap { freshLib.asset($0) }
+    try await freshLib.setFavorite(three, true)
+    check(three.allSatisfy(freshLib.isFavorite) && freshLib.queue(.kept, Filter(hidesFavorites: true)).allSatisfy { !some.prefix(3).contains($0) }, "several favorites at once")
+    try await freshLib.setFavorite(three, false)
+    check(!three.contains(where: freshLib.isFavorite), "… and removed the same way")
+    freshLib.undo()
+
     title("Live Photo: removing the motion")
     var lf = SimilarDraft(mainID: "a", ids: ["b", "c", "d"], previous: ["d": Decision(choice: .compress, setting: .still)])
     let four: Set<String> = ["a", "b", "c", "d"]

@@ -230,6 +230,7 @@ struct RootView: View {
     @ViewBuilder private var detail: some View {
         switch nav.destination ?? .home {
         case .home: HomePage()
+        case .sort(.kept): KeptPage()
         case let .sort(s): SortPage(source: s).id(s)
         case .suggestions: SuggestionsPage()
         case .suggestion(.duplicate): GroupsPage(duplicates: true)

@@ -20,6 +20,8 @@ enum Goal: String, CaseIterable, Identifiable {
 
 struct SortPage: View {
     let source: Source
+    /// Start from this one, if it is there.
+    var first: String? = nil
     @Environment(Library.self) private var library
     @Environment(Analysis.self) private var analysis
     @Environment(Navigation.self) private var nav
@@ -109,7 +111,7 @@ struct SortPage: View {
         .sheet(item: $compression, onDismiss: { focus = true }) { a in
             CompressionPanel(asset: a, removesMotion: compressesStill(a), trim: trim(a)) { r in choose(.compress, setting: r, on: a) }
         }
-        .sheet(item: $album, onDismiss: { focus = true }) { a in AlbumPicker(asset: a) { showMessage($0) } }
+        .sheet(item: $album, onDismiss: { focus = true }) { a in AlbumPicker(assets: [a]) { showMessage($0) } }
         .onAppear {
             nav.connect(key) { perform($0) }
             if !isReady { prepare() }
@@ -710,7 +712,7 @@ struct SortPage: View {
     private func prepare() {
         leaveDraft()
         queue = loadQueue()
-        position = 0
+        position = first.flatMap { queue.firstIndex(of: $0) } ?? 0
         isReady = true
         zoom = false; compared = nil; dragOffset = .zero
         preload()

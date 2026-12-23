@@ -9,6 +9,7 @@ struct PhotoGrid<Detail: View>: View {
     var checkable = false
     @Binding var previewed: PHAsset?
     @ViewBuilder var detail: (PHAsset) -> Detail
+    @Environment(Library.self) private var library
     @State private var anchorID: String?
 
     var body: some View {
@@ -42,7 +43,7 @@ struct PhotoGrid<Detail: View>: View {
 
     private func badges(_ a: PHAsset) -> some View {
         HStack(spacing: 4) {
-            if a.isFavorite { Image(systemName: "heart.fill") }
+            if library.isFavorite(a) { Image(systemName: "heart.fill") }
             if a.mediaType == .video { Text(Format.duration(a.duration)) }
         }
         .font(.caption2.weight(.semibold)).foregroundStyle(.white).shadow(color: .black, radius: 2).padding(6)

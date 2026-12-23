@@ -424,15 +424,18 @@ final class Library {
 
     func isFavorite(_ a: PHAsset) -> Bool { favorites[a.localIdentifier] ?? a.isFavorite }
 
+    func toggleFavorite(_ a: PHAsset) async throws { try await setFavorite([a], !isFavorite(a)) }
+
     /// Adds or removes the heart in Photos (macOS doesn't ask to confirm this).
-    func toggleFavorite(_ a: PHAsset) async throws {
-        let id = a.localIdentifier, wanted = !isFavorite(a)
-        favorites[id] = wanted
-        if a is DemoAsset { return }
+    func setFavorite(_ l: [PHAsset], _ wanted: Bool) async throws {
+        let l = l.filter { isFavorite($0) != wanted }
+        for a in l { favorites[a.localIdentifier] = wanted }
+        let real = l.filter { !($0 is DemoAsset) }
+        guard !real.isEmpty else { return }
         do {
-            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).isFavorite = wanted }
+            try await PHPhotoLibrary.shared().performChanges { for a in real { PHAssetChangeRequest(for: a).isFavorite = wanted } }
         } catch {
-            favorites[id] = !wanted
+            for a in l { favorites[a.localIdentifier] = !wanted }
             throw error
         }
     }
@@ -445,23 +448,24 @@ final class Library {
 
     func isIn(_ albumId: String, _ a: PHAsset) -> Bool { l.albums.first { $0.id == albumId }?.ids.contains(a.localIdentifier) ?? false }
 
-    func add(_ a: PHAsset, album albumId: String) async throws {
-        if !(a is DemoAsset) && !isIn(albumId, a) {
+    func add(_ l: [PHAsset], album albumId: String) async throws {
+        let l = l.filter { !($0 is DemoAsset) && !isIn(albumId, $0) }
+        if !l.isEmpty {
             guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumId], options: nil).firstObject else {
                 throw CompressionError.message(String(localized: "This album no longer exists."))
             }
-            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: c)?.addAssets([a] as NSArray) }
+            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: c)?.addAssets(l as NSArray) }
         }
         rememberAlbum(albumId)
     }
 
-    /// Creates an album (at the top of the album list in Photos) and puts the photo in it.
-    func createAlbum(_ name: String, with a: PHAsset) async throws {
-        guard !(a is DemoAsset) else { return }
+    /// Creates an album (at the top of the album list in Photos) and puts the photos in it.
+    func createAlbum(_ name: String, with l: [PHAsset]) async throws {
+        guard !l.isEmpty, !l.contains(where: { $0 is DemoAsset }) else { return }
         var createdID: String?
         try await PHPhotoLibrary.shared().performChanges {
             let r = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
-            r.addAssets([a] as NSArray)
+            r.addAssets(l as NSArray)
             createdID = r.placeholderForCreatedAssetCollection.localIdentifier
         }
         if let createdID { rememberAlbum(createdID) }

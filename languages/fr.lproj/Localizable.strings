@@ -581,3 +581,14 @@
 "The moment of the photo: it always stays" = "Le moment de la photo : il reste toujours";
 "Trim" = "Couper";
 "Trim Only" = "Couper seulement";
+"See everything you kept, or go through it one by one" = "Voir tout ce que vous avez gardé, ou le passer une par une";
+"Nothing Kept Yet" = "Rien de gardé pour l’instant";
+"What you keep while sorting appears here." = "Ce que vous gardez en triant apparaît ici.";
+"Select photos to change something. Double-click to see one bigger." = "Sélectionnez des photos pour changer quelque chose. Double-cliquez pour en voir une en grand.";
+"See it bigger (Space)" = "Voir en grand (Espace)";
+"Change Decision" = "Changer le choix";
+"Compress…" = "Compresser…";
+"Sort Again" = "Trier à nouveau";
+"Back in To Sort: %@" = "De nouveau à trier : %@";
+"Waiting in Review: %@" = "En attente dans la revue : %@";
+"Favorites updated: %@" = "Favoris mis à jour : %@";

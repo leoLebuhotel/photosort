@@ -1,9 +1,10 @@
-// Adds the photo to an album without leaving the sorting page: recent albums first, a search, or a new album.
+// Adds one or several photos to an album without leaving the page: recent albums first, a search, or a new album.
 import Photos
 import SwiftUI
 
 struct AlbumPicker: View {
-    let asset: PHAsset
+    let assets: [PHAsset]
+    var hint: LocalizedStringKey? = "You still choose to keep or delete it."
     let onDone: (String) -> Void
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -30,7 +31,7 @@ struct AlbumPicker: View {
                         HStack {
                             Label(a.title, systemImage: "rectangle.stack")
                             Spacer()
-                            if library.isIn(a.id, asset) { Text("Already in").font(.caption).foregroundStyle(.secondary) }
+                            if assets.allSatisfy({ library.isIn(a.id, $0) }) { Text("Already in").font(.caption).foregroundStyle(.secondary) }
                         }
                         .tag(a.id)
                     }
@@ -42,7 +43,7 @@ struct AlbumPicker: View {
             }
             if let errorText { Label(errorText, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout) }
             HStack {
-                Text("You still choose to keep or delete it.").font(.caption).foregroundStyle(.secondary)
+                if let hint { Text(hint).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add") { confirm() }.keyboardShortcut(.defaultAction).disabled(selectedID == nil || isRunning)
@@ -66,8 +67,8 @@ struct AlbumPicker: View {
         Task {
             defer { isRunning = false }
             do {
-                if c == "+" { try await library.createAlbum(name, with: asset); onDone(String(localized: "Added to “\(name)”")) }
-                else { try await library.add(asset, album: c); onDone(String(localized: "Added to “\(library.albums.first { $0.id == c }?.name ?? "")”")) }
+                if c == "+" { try await library.createAlbum(name, with: assets); onDone(String(localized: "Added to “\(name)”")) }
+                else { try await library.add(assets, album: c); onDone(String(localized: "Added to “\(library.albums.first { $0.id == c }?.name ?? "")”")) }
                 dismiss()
             } catch { errorText = error.localizedDescription }
         }
