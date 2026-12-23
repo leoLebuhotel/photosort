@@ -47,8 +47,12 @@ enum TestMedia {
     }
 
     /// A numbered video with sound: frame 0 shows 0, frame 1 shows 1… The sound is a tone that rises every half second.
+    /// `spatial`: a second sound track, like the one of the iPhone 16: four channels, each half as loud as the one before.
+    /// `pcm`: sound that isn't compressed, as in Live Photos. `hiddenFrames`: the first ones are in the file but never shown.
+    /// `pause`: the frame in the middle stays that many seconds more on screen. `timecode`: the number of the first frame.
     /// `id`, `stillFrame`: the video of a Live Photo, linked to its picture, which was taken at that frame.
-    static func movie(_ f: URL, frames: Int, fps: Int32 = 30, _ w: Int = 1440, _ h: Int = 1080, id: String? = nil, stillFrame: Int? = nil, sound: Bool = true, codec: AVVideoCodecType = .hevc, bitrate: Int = 14_000_000, keyframes: Int = 30) async throws {
+    static func movie(_ f: URL, frames: Int, fps: Int32 = 30, _ w: Int = 1440, _ h: Int = 1080, id: String? = nil, stillFrame: Int? = nil, sound: Bool = true, spatial: Bool = false, pcm: Bool = false,
+                      hiddenFrames: Int = 0, pause: Double = 0, timecode: Int32? = nil, codec: AVVideoCodecType = .hevc, bitrate: Int = 14_000_000, keyframes: Int = 30) async throws {
         try? FileManager.default.removeItem(at: f)
         let e = try AVAssetWriter(outputURL: f, fileType: .mov)
         let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate, AVVideoMaxKeyFrameIntervalKey: keyframes]])
@@ -60,9 +64,15 @@ enum TestMedia {
         x.expectsMediaDataInRealTime = false
         e.add(x)
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
-        let s = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVEncoderBitRateKey: 160_000])
+        let s = AVAssetWriterInput(mediaType: .audio, outputSettings: pcm ? [AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+                                    : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVEncoderBitRateKey: 160_000])
         s.expectsMediaDataInRealTime = false
         if sound { e.add(s) }
+        let four = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, interleaved: false, channelLayout: AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_HOA_ACN_SN3D | 4)!)
+        let s4 = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: 0x61706163, AVNumberOfChannelsKey: 4, AVSampleRateKey: 48000, AVEncoderBitRateKey: 384_000,
+                                                                        AVChannelLayoutKey: Data(bytes: four.channelLayout!.layout, count: MemoryLayout<AudioChannelLayout>.size)])
+        s4.expectsMediaDataInRealTime = false
+        if spatial { s4.marksOutputTrackAsEnabled = false; e.add(s4); let g = AVAssetWriterInputGroup(inputs: [s, s4], defaultInput: s); if e.canAdd(g) { e.add(g) } }
         var still: AVAssetWriterInputMetadataAdaptor?
         if stillFrame != nil {
             var fd: CMFormatDescription?
@@ -72,13 +82,26 @@ enum TestMedia {
             still = AVAssetWriterInputMetadataAdaptor(assetWriterInput: y)
             e.add(y)
         }
+        func time(_ k: Int) -> CMTime { CMTime(value: Int64(k) * 20, timescale: fps * 20) + (k > frames / 2 ? CMTime(seconds: pause, preferredTimescale: 600) : .zero) }
+        let length = Double(frames) / Double(fps) + pause
+        var code: AVAssetWriterInput?, codeSample: CMSampleBuffer?
+        if let timecode {
+            var f: CMTimeCodeFormatDescription?, block: CMBlockBuffer?, v = timecode.bigEndian, size = 4, timing = CMSampleTimingInfo(duration: CMTime(seconds: length, preferredTimescale: 600), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+            CMTimeCodeFormatDescriptionCreate(allocator: nil, timeCodeFormatType: kCMTimeCodeFormatType_TimeCode32, frameDuration: CMTime(value: 1, timescale: fps), frameQuanta: UInt32(fps), flags: kCMTimeCodeFlag_24HourMax, extensions: nil, formatDescriptionOut: &f)
+            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: 4, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: 4, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+            CMBlockBufferReplaceDataBytes(with: &v, blockBuffer: block!, offsetIntoDestination: 0, dataLength: 4)
+            CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: f, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &codeSample)
+            code = AVAssetWriterInput(mediaType: .timecode, outputSettings: nil, sourceFormatHint: f)
+            x.addTrackAssociation(withTrackOf: code!, type: AVAssetTrack.AssociationType.timecode.rawValue)
+            e.add(code!)
+        }
         guard e.startWriting() else { throw e.error! }
-        e.startSession(atSourceTime: .zero)
+        e.startSession(atSourceTime: time(hiddenFrames))
+        if let code, let codeSample { code.append(codeSample); code.markAsFinished() }
         if let still, let stillFrame {
             still.append(AVTimedMetadataGroup(items: [item(stillTimeID, 0 as NSNumber, kCMMetadataBaseDataType_SInt8)], timeRange: CMTimeRange(start: CMTime(value: Int64(stillFrame) * 20, timescale: fps * 20), duration: CMTime(value: 1, timescale: 600))))
             still.assetWriterInput.markAsFinished()
         }
-        let length = Double(frames) / Double(fps)
         var sent = 0, k = 0
         while k < frames || (sound && Double(sent) / 48000 < length) {
             var waits = true
@@ -89,18 +112,24 @@ enum TestMedia {
                 CVPixelBufferLockBaseAddress(t!, [])
                 draw(k, CGContext(data: CVPixelBufferGetBaseAddress(t!), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(t!), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!, w, h)
                 CVPixelBufferUnlockBaseAddress(t!, [])
-                ad.append(t!, withPresentationTime: CMTime(value: Int64(k) * 20, timescale: fps * 20))
+                ad.append(t!, withPresentationTime: time(k))
                 k += 1
                 if k == frames { x.markAsFinished() }
             }
-            if sound, s.isReadyForMoreMediaData, Double(sent) / 48000 < length {
+            if sound, s.isReadyForMoreMediaData, !spatial || s4.isReadyForMoreMediaData, Double(sent) / 48000 < length {
                 waits = false
                 let n = min(4800, Int(length * 48000) - sent), b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(n, 1)))!
                 b.frameLength = AVAudioFrameCount(max(n, 1))
                 for i in 0..<max(n, 1) { let t = Double(sent + i) / 48000, v = Float(sin(2 * .pi * tone(at: t) * t) * 0.4); b.floatChannelData![0][i] = v; b.floatChannelData![1][i] = v }
                 s.append(sampleBuffer(b, at: CMTime(value: Int64(sent), timescale: 48000)))
+                if spatial {
+                    let q = AVAudioPCMBuffer(pcmFormat: four, frameCapacity: b.frameLength)!
+                    q.frameLength = b.frameLength
+                    for c in 0..<4 { for i in 0..<Int(b.frameLength) { q.floatChannelData![c][i] = b.floatChannelData![0][i] / Float(1 << c) } }
+                    s4.append(sampleBuffer(q, at: CMTime(value: Int64(sent), timescale: 48000)))
+                }
                 sent += max(n, 1)
-                if Double(sent) / 48000 >= length { s.markAsFinished() }
+                if Double(sent) / 48000 >= length { s.markAsFinished(); if spatial { s4.markAsFinished() } }
             }
             if waits { try await Task.sleep(for: .milliseconds(3)) }
             if e.status == .failed { throw e.error! }
@@ -111,6 +140,27 @@ enum TestMedia {
 
     /// The tone heard at this moment, in hertz: 400, then 600, 800…
     static func tone(at t: Double) -> Double { 400 + 200 * (t * 2).rounded(.down) }
+
+    /// The sound of a track, every tenth of a second: how loud each channel is, and the tone of the first one in hertz.
+    static func listen(_ f: URL, track k: Int = 0) async throws -> [(tone: Double, levels: [Double])] {
+        let a = AVURLAsset(url: f), t = try await a.loadTracks(withMediaType: .audio)[k], fd = try await t.load(.formatDescriptions).first!, r = try AVAssetReader(asset: a)
+        let n = Int(CMAudioFormatDescriptionGetStreamBasicDescription(fd)!.pointee.mChannelsPerFrame)
+        var size = 0, set: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false, AVSampleRateKey: 48000, AVNumberOfChannelsKey: n]
+        if n > 2, let l = CMAudioFormatDescriptionGetChannelLayout(fd, sizeOut: &size) { set[AVChannelLayoutKey] = Data(bytes: l, count: size) }
+        let o = AVAssetReaderTrackOutput(track: t, outputSettings: set)
+        r.add(o); r.startReading()
+        var x: [Float] = []
+        while let b = o.copyNextSampleBuffer() {
+            guard let d = CMSampleBufferGetDataBuffer(b) else { continue }
+            var q = [Float](repeating: 0, count: CMBlockBufferGetDataLength(d) / 4)
+            CMBlockBufferCopyDataBytes(d, atOffset: 0, dataLength: q.count * 4, destination: &q)
+            x += q
+        }
+        return stride(from: 0, through: x.count / n - 4800, by: 4800).map { s in
+            let turns = (s + 1..<s + 4800).filter { (x[$0 * n] >= 0) != (x[($0 - 1) * n] >= 0) }.count
+            return (Double(turns) * 5, (0..<n).map { c in sqrt((s..<s + 4800).reduce(0.0) { $0 + Double(x[$1 * n + c] * x[$1 * n + c]) } / 4800) })
+        }
+    }
 
     private static func sampleBuffer(_ b: AVAudioPCMBuffer, at t: CMTime) -> CMSampleBuffer {
         var s: CMSampleBuffer?, timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000), presentationTimeStamp: t, decodeTimeStamp: .invalid)
@@ -124,6 +174,25 @@ enum TestMedia {
         let small = resized(im, 720, 540)
         let r = l.map { ($0, Compressor.similarity(resized(frame($0), 720, 540), small)) }.sorted { $0.1 > $1.1 }
         return (r[0].0, r[0].1, r.count > 1 ? r[1].1 : 0)
+    }
+
+    /// The bytes of every frame, as they are in the file: two identical frames were copied, not encoded again.
+    static func rawFrames(_ f: URL) async throws -> [Data] {
+        let a = AVURLAsset(url: f), r = try AVAssetReader(asset: a), o = AVAssetReaderTrackOutput(track: try await a.loadTracks(withMediaType: .video).first!, outputSettings: nil)
+        r.add(o); r.startReading()
+        var l: [Data] = []
+        while let b = o.copyNextSampleBuffer() { if CMSampleBufferGetNumSamples(b) > 0, let d = CMSampleBufferGetDataBuffer(b) { l.append(try d.dataBytes()) } }
+        return l
+    }
+
+    /// The first frame number of the timecode track.
+    static func timecode(_ f: URL) async throws -> Int32? {
+        let a = AVURLAsset(url: f), r = try AVAssetReader(asset: a)
+        guard let t = try await a.loadTracks(withMediaType: .timecode).first else { return nil }
+        let o = AVAssetReaderTrackOutput(track: t, outputSettings: nil)
+        r.add(o); r.startReading()
+        while let b = o.copyNextSampleBuffer() { if CMSampleBufferGetNumSamples(b) > 0, let d = CMSampleBufferGetDataBuffer(b) { return try d.dataBytes().withUnsafeBytes { Int32(bigEndian: $0.loadUnaligned(as: Int32.self)) } } }
+        return nil
     }
 
     static func resized(_ im: CGImage, _ w: Int, _ h: Int) -> CGImage {

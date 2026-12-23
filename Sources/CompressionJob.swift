@@ -153,11 +153,13 @@ final class CompressionJob {
         }
         // room to download the original and write the result, with 3 GB left for the Mac
         guard availableSpace() > 3_000_000_000 + 2 * sizes.total else { throw CompressionError.message(String(localized: "Not enough free space on this Mac.")) }
+        if r.trim != nil && !Compressor.canTrim(a, sizes) { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
         if a.mediaSubtypes.contains(.videoCinematic) && !r.isUntouched { throw CompressionError.message(String(localized: "Cinematic video: its focus could no longer be changed, so it was left untouched.")) }
         var isFrozen: Bool?
         func finishedItem(_ f: URL, _ motion: URL?, _ name: String) throws -> PreparedItem {
             let after = bytes(f) + (motion.map(bytes) ?? 0)
-            guard after > 0, after < sizes.total - sizes.total / 20 else {
+            // a trim is worth it even if it only frees a little
+            guard after > 0, after < (r.trim == nil ? sizes.total - sizes.total / 20 : sizes.total) else {
                 try? FileManager.default.removeItem(at: f)
                 if let motion { try? FileManager.default.removeItem(at: motion) }
                 throw CompressionError.message(String(localized: "Already small: it would barely shrink."))
@@ -177,20 +179,23 @@ final class CompressionJob {
         defer { Compressor.cleanUp(s) }
         if isStopped() { throw CancellationError() }
         let baseName = (name as NSString).deletingPathExtension, ext = s.mainFile.pathExtension
+        if a.mediaType == .video, r.trim != nil || !r.isUntouched {
+            let f = Compressor.folder.appendingPathComponent("\(uuid).mov"), report: @Sendable (Double) -> Void = { onProgress(0.3 + 0.7 * $0) }
+            do {
+                if let t = r.trim, r.isUntouched { try await Compressor.trimVideo(s.mainFile, t, output: f, date: a.creationDate, onProgress: report, isStopped: isStopped) }
+                else { try await Compressor.encodeVideo(s.mainFile, q: r.quality, maxSide: r.maxSide, output: f, trim: r.trim, date: a.creationDate, onProgress: report, isStopped: isStopped) }
+            } catch { try? FileManager.default.removeItem(at: f); throw error }
+            return try finishedItem(f, nil, baseName + ".MOV")
+        }
         // picture or video unchanged: only what surrounds it goes away (motion, hidden original)
         if r.isUntouched {
             let f = Compressor.folder.appendingPathComponent("\(uuid).\(ext)")
             try? FileManager.default.removeItem(at: f)
             try FileManager.default.copyItem(at: s.mainFile, to: f)
-            let motion = r.removesMotion == true ? nil : try copyMotion(s, uuid, with: f)
-            return try finishedItem(f, motion, baseName + "." + ext.uppercased())
-        }
-        if a.mediaType == .video {
-            let f = Compressor.folder.appendingPathComponent("\(uuid).mov")
             do {
-                try await Compressor.encodeVideo(s.mainFile, q: r.quality, maxSide: r.maxSide, output: f, date: a.creationDate, onProgress: { onProgress(0.3 + 0.7 * $0) }, isStopped: isStopped)
+                let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f, trim: r.trim, isStopped: isStopped)
+                return try finishedItem(f, motion, baseName + "." + ext.uppercased())
             } catch { try? FileManager.default.removeItem(at: f); throw error }
-            return try finishedItem(f, nil, baseName + ".MOV")
         }
         let f = Compressor.folder.appendingPathComponent("\(uuid).heic")
         do {
@@ -199,7 +204,7 @@ final class CompressionJob {
             }.value
             try Compressor.verify(photo: f, original: s.mainFile, maxSide: r.maxSide, accepted: r.dropsStyle == true ? ["style"] : [])
             onProgress(0.9)
-            let motion = r.removesMotion == true ? nil : try copyMotion(s, uuid, with: f)
+            let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f, trim: r.trim, isStopped: isStopped)
             return try finishedItem(f, motion, baseName + ".HEIC")
         } catch { try? FileManager.default.removeItem(at: f); throw error }
     }
@@ -251,14 +256,16 @@ final class CompressionJob {
         }
     }
 
-    nonisolated static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL) throws -> URL? {
+    /// The motion that goes with this picture: copied as is, or only the part that is kept.
+    nonisolated static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL, trim: Trim? = nil, isStopped: @escaping @Sendable () -> Bool = { false }) async throws -> URL? {
         guard let v = s.motion else { return nil }
         guard let i = Compressor.liveIdentifier(s.mainFile), i == Compressor.liveIdentifier(photo) else {
             throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched."))
         }
         let u = Compressor.folder.appendingPathComponent("\(uuid)-live.mov")
         try? FileManager.default.removeItem(at: u)
-        try FileManager.default.copyItem(at: v, to: u)
+        guard let trim else { try FileManager.default.copyItem(at: v, to: u); return u }
+        do { try await Compressor.trimVideo(v, trim, output: u, isStopped: isStopped) } catch { try? FileManager.default.removeItem(at: u); throw error }
         return u
     }
 

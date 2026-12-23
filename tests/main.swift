@@ -514,7 +514,7 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     _ = try Compressor.encodePhoto(shown, q: 70, maxSide: 0, bytes: CompressionJob.bytes(shown), output: output)
     check(number(output) == 20 && isClose(output, to: shown) && (try? Compressor.verify(photo: output, original: shown, maxSide: 0)) != nil, "compressed: the chosen frame, not the original one")
     let motion = D.appendingPathComponent("motion.mov"); try await TestMedia.movie(motion, frames: 60, id: id, stillFrame: 20)
-    let kept = try CompressionJob.copyMotion(.init(mainFile: shown, motion: motion, name: "IMG_1.HEIC", bytes: 1), "test", with: output)
+    let kept = try await CompressionJob.copyMotion(.init(mainFile: shown, motion: motion, name: "IMG_1.HEIC", bytes: 1), "test", with: output)
     check(kept.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: motion.path) } == true && Compressor.liveIdentifier(output) == id, "… and its motion stays linked to it, untouched")
     if let kept { try? FileManager.default.removeItem(at: kept) }
     // an edit that doesn't need the motion: every file goes back, so it can still be changed
@@ -571,12 +571,118 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     check((try? await Compressor.verify(video: v2, original: truncated, images: 200, sound: false)) == nil, "missing frames: refused")
 }
 
+/// Trimming: exactly the part that was chosen, and nothing left of the rest.
+@MainActor func checkTrims() async throws {
+    title("Trimming a video")
+    let v = D.appendingPathComponent("long.mov"), o = D.appendingPathComponent("cut.mov"), every = Array(0..<120), a = AVURLAsset(url: v)
+    try await TestMedia.movie(v, frames: 120, spatial: true, timecode: 5000)
+    guard let table = await FrameTable.read(a) else { return check(false, "the frames of a video can be listed") }
+    check(table.times.count == 120 && table.cleanStarts.count > 2 && table.cleanEnds.count < 120 && table.cleanEnds.last == 4, "(a video where only some frames can be cut without encoding)")
+    /// Trims, and says what is left in the file.
+    func cut(_ src: URL, _ s: Double, _ e: Double, q: Int = 100, side: Int = 0) async throws -> (cut: FrameTable.Cut, numbers: [Int]) {
+        let t = await FrameTable.read(AVURLAsset(url: src))!, trim = t.trim(from: s, to: e)
+        if q == 100 { try await Compressor.trimVideo(src, trim, output: o) } else { try await Compressor.encodeVideo(src, q: q, maxSide: side, output: o, trim: trim, onProgress: { _ in }) }
+        return (t.cut(trim), try await TestMedia.numbers(o, among: every))
+    }
+    func image(_ u: URL, _ t: Double) async throws -> CGImage {
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: u)); g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
+        return try await g.image(at: CMTime(seconds: t, preferredTimescale: 6000)).image
+    }
+
+    // anywhere: frames 40 to 85, between two complete frames
+    var r = try await cut(v, 40.0 / 30 + 0.01, 86.0 / 30 - 0.01)
+    check(!r.cut.isClean && r.numbers == Array(40..<86), "exactly the frames between the two handles, from the one on screen at the start to the one at the end")
+    let same = Compressor.similarity(try await image(v, 50.5 / 30), try await image(o, 10.5 / 30))
+    print(String(format: "       (measured: %.1f)", same))
+    check(same > 97.5 && Compressor.grade(same).level == 0, "encoded again: identical to the eye")
+    var left = try await Trim.hidden(AVURLAsset(url: o))
+    check(left.video < 0.001 && left.sound < 0.05, "no hidden frame, and no more than the silence that starts the sound")
+    let before = try await Compressor.information(a), after = try await Compressor.information(AVURLAsset(url: o))
+    check(before == after && before["date"] != nil && before["location"] != nil && before["model"] != nil && before["lens"] == "Test lens", "date, place, camera and lens are still there")
+    check(MovieDates.read(o) == UInt64(ISO8601DateFormatter().date(from: "2025-05-09T23:58:21Z")!.timeIntervalSince1970 + MovieDates.since1904), "… and the internal date is when it was taken")
+    // the tone rises every half second: at 1.33 s it is 800 Hz, and it changes 0.17 s later
+    let heard = try await TestMedia.listen(o), space = try await TestMedia.listen(o, track: 1)
+    print("       (heard: " + heard.map { "\(Int($0.tone)) at \(Int($0.levels[0] * 100))" }.joined(separator: ", ") + ")")
+    let tones = [(0, 800.0), (2, 1000), (3, 1000), (8, 1200), (12, 1400)]          // the very first packet, 0.02 s, fades in
+    check(tones.allSatisfy { k, x in abs(heard[k].tone - x) < (k == 0 ? 80 : 15) } && heard[0].levels[0] > 0.2 && (14...16).contains(heard.count), "the sound stays in step with the picture")
+    check(space.count >= 14 && abs(space[3].tone - 1000) < 15 && space.dropLast().allSatisfy { x in (0..<4).allSatisfy { abs(x.levels[$0] - x.levels[0] / Double(1 << $0)) < 0.01 } && x.levels[0] > 0.2 }, "so does the spatial sound, each channel at its own level")
+    let code = try await TestMedia.timecode(o)
+    check(code == 5040, "the timecode moves with the start")
+
+    // on complete frames: everything is copied
+    let from = table.cleanStarts[1], to = table.cleanEnds.last { $0 < 3.2 }!, first = Int((from * 30).rounded()), last = Int((to * 30).rounded())
+    r = try await cut(v, from, to)
+    let source = Set(try await TestMedia.rawFrames(v)), copied = try await TestMedia.rawFrames(o)
+    check(r.cut.isClean && r.numbers == Array(first..<last) && copied.count == last - first && copied.allSatisfy(source.contains), "cut where the video allows it: every frame is copied, to the byte")
+    let file = try Data(contentsOf: o), gone = source.subtracting(copied)
+    check(gone.count == 120 - copied.count && gone.allSatisfy { file.range(of: $0.suffix(200)) == nil } && copied.allSatisfy { file.range(of: $0.suffix(200)) != nil }, "the bytes of the frames that were cut are nowhere in the file")
+    check(abs(Double(file.count) / Double(CompressionJob.bytes(v)) - table.trim(from: from, to: to).share) < 0.03, "the size shown while moving the handles is the right one")
+    // Apple's own quick export keeps frames behind the start: the check has to see them
+    let quick = D.appendingPathComponent("quick.mov"), x = AVAssetExportSession(asset: a, presetName: AVAssetExportPresetPassthrough)!
+    x.timeRange = CMTimeRange(start: CMTime(seconds: 1.6, preferredTimescale: 600), end: CMTime(seconds: 2.6, preferredTimescale: 600)); x.outputURL = quick; x.outputFileType = .mov
+    await x.export()
+    left = try await Trim.hidden(AVURLAsset(url: quick))
+    print(String(format: "       (hidden by the quick export: %.2f s)", left.video))
+    func isAccepted(_ f: URL, _ images: Int, _ s: Double, _ e: Double) async -> Bool { (try? await Compressor.verify(video: f, original: a, images: images, sound: true, cut: table.cut(Trim(start: s, end: e, share: 1)))) != nil }
+    var accepted = await isAccepted(quick, 30, 1.6, 2.6)
+    check(left.video > 0.3 && !accepted, "a file that still hides what was cut is refused")
+
+    title("Trimming and compressing")
+    r = try await cut(v, 1, 3, q: 50, side: 1280)
+    let small = try await Compressor.videoInfo(o)
+    check(r.numbers == Array(30..<90) && small.w == 1280 && abs(small.duration - 2) < 0.04 && CompressionJob.bytes(o) < Int64(Double(CompressionJob.bytes(v)) * r.cut.range.duration.seconds / 4), "both at once: the right frames, smaller")
+    left = try await Trim.hidden(AVURLAsset(url: o))
+    let info = try await Compressor.information(AVURLAsset(url: o))
+    check(left.video < 0.001 && info == before, "… nothing hidden, and the same information")
+    accepted = await isAccepted(o, 60, 1, 3)
+    check(accepted, "… and the check accepts it")
+    accepted = await isAccepted(o, 60, 1.5, 3.5)
+    check(!accepted, "another part than the one chosen is refused")
+    accepted = await isAccepted(o, 60, 1, 3.5)
+    check(!accepted, "… and so is a shorter one")
+
+    title("Unusual videos")
+    let odd = D.appendingPathComponent("odd.mov")
+    try await TestMedia.movie(odd, frames: 60, hiddenFrames: 13)
+    r = try await cut(odd, 0.5, 1)
+    check(r.numbers == Array(28..<43), "a video that already hides its first frames: counted from what is shown")
+    r = try await cut(odd, 0, 1)
+    left = try await Trim.hidden(AVURLAsset(url: o))
+    check(r.numbers == Array(13..<43) && left.video < 0.001, "… and they are gone too")
+    try await TestMedia.movie(odd, frames: 30, pause: 3)          // frame 15 stays on screen from 0.5 to 3.53 s
+    r = try await cut(odd, 1, 3)
+    var length = try await AVURLAsset(url: o).load(.duration).seconds
+    check(r.numbers == [15] && abs(length - 2) < 0.1, "a picture that stays on screen is cut in the middle, not kept whole")
+    r = try await cut(odd, 0.2, 2)
+    length = try await AVURLAsset(url: o).load(.duration).seconds
+    check(r.numbers == Array(6...15) && abs(length - 1.8) < 0.1, "… at its end too")
+
+    title("Trimming the motion of a Live Photo")
+    let id = "11111111-2222-3333-4444-555555555555", photo = D.appendingPathComponent("live.heic"), motion = D.appendingPathComponent("live.mov")
+    TestMedia.still(photo, 45, id: id)
+    try await TestMedia.movie(motion, frames: 90, id: id, stillFrame: 45, pcm: true)
+    let s = Compressor.Sources(mainFile: photo, motion: motion, name: "IMG_1.HEIC", bytes: 1), mt = await FrameTable.read(AVURLAsset(url: motion))!
+    let short = try await CompressionJob.copyMotion(s, "test", with: photo, trim: mt.trim(from: 31.0 / 30, to: 2))!, n = AVURLAsset(url: short)
+    let numbers = try await TestMedia.numbers(short, among: every), linked = try await Compressor.contentIdentifier(n)
+    check(numbers == Array(31..<60) && linked == id, "only the chosen part, still linked to the picture")
+    let moment = await Trim.stillTime(n)
+    check(moment.map { abs($0 - 14.0 / 30) < 0.002 } == true, "the moment of the picture follows")
+    left = try await Trim.hidden(n)
+    let first10 = try await TestMedia.listen(short).first
+    check(left.video < 0.001 && left.sound < 0.001 && first10.map { abs($0.tone - 800) < 15 } == true, "nothing hidden, not even a sample of sound")
+    let shorter = CompressionJob.bytes(short)
+    check(shorter < CompressionJob.bytes(motion) / 2, "and it weighs less")
+    try? FileManager.default.removeItem(at: short)
+    var refusal = ""
+    do { _ = try await CompressionJob.copyMotion(s, "test", with: photo, trim: mt.trim(from: 0, to: 1)) } catch { refusal = error.localizedDescription }
+    check(refusal.contains("moment the photo was taken") && !FileManager.default.fileExists(atPath: short.path), "a cut that leaves out the moment of the picture is refused, with the reason")
+}
+
 Task { @MainActor in
     let part = CommandLine.arguments.last ?? ""
     do {
-        if part != "photos" && part != "videos" { try await checkChoices() }
-        if part != "choices" && part != "videos" { try await checkPhotos() }
-        if part != "choices" && part != "photos" { try await checkVideos() }
+        let parts: [(String, @MainActor () async throws -> Void)] = [("choices", checkChoices), ("photos", checkPhotos), ("videos", checkVideos), ("trims", checkTrims)]
+        for (name, f) in parts where part == name || !parts.contains(where: { $0.0 == part }) { try await f() }
     } catch { failures += 1; print("  FAIL \(error)") }
     try? FileManager.default.removeItem(at: D)
     print("\n\(checks) checks, \(failures) failed\(failures > 1 ? "s" : "")")

@@ -86,8 +86,18 @@ enum Compressor {
             let i = f.bytes(.photo), j = f.bytes(.fullSizePhoto)
             return min(f.total, estimatePhoto(a, r.quality, 0, bytes: i) + estimatePhoto(a, r.quality, 0, bytes: j) + max(0, f.total - i - j - f.motions) + motion)
         }
-        let live = r.removesMotion == true ? 0 : f.live
-        if r.isUntouched { return f.total - f.hiddenOriginal - f.live + live }
+        let shown = f.total - f.hiddenOriginal
+        if a.mediaType == .video, let t = r.trim {
+            // the part that stays, with the bitrate it really has
+            let part = Int64(Double(shown) * t.share)
+            if r.isUntouched { return part }
+            var i = approximateInfo(a, f)
+            i.bitrate *= t.share * i.duration / max(0.1, t.duration)
+            i.duration = t.duration
+            return min(part, estimateVideo(i, r.quality, r.maxSide))
+        }
+        let live = r.removesMotion == true ? 0 : Int64(Double(f.live) * (r.trim?.share ?? 1))
+        if r.isUntouched { return shown - f.live + live }
         if a.mediaType == .video { return min(f.total, estimateVideo(approximateInfo(a, f), r.quality, r.maxSide)) }
         let image = f.jpeg > 0 ? f.jpeg : f.total - f.hiddenOriginal - f.live
         return min(f.total, estimatePhoto(a, r.quality, r.maxSide, bytes: image) + live)
@@ -95,8 +105,9 @@ enum Compressor {
 
     /// Can the edit still be changed? If so, the original, the edited picture and the adjustments are all kept.
     /// Always for a Live Photo made still, and for a portrait: otherwise its blur would be frozen.
+    /// Never when the motion is trimmed: the edit also applies to the original video, which would stay in full.
     static func keepsEdit(_ a: PHAsset, _ r: CompressionSetting) -> Bool {
-        guard a.mediaType == .image, a.hasAdjustments, r.keptFile == nil else { return false }
+        guard a.mediaType == .image, a.hasAdjustments, r.keptFile == nil, r.trim == nil else { return false }
         return r.isUntouched ? r.removesMotion == true : a.mediaSubtypes.contains(.photoDepthEffect)
     }
 
@@ -118,6 +129,12 @@ enum Compressor {
         defer { try? FileManager.default.removeItem(at: f) }
         try await write(r, f) { _ in }
         return drawsFromMotion(f)
+    }
+
+    /// Slo-mo, cinematic and spatial videos are never trimmed: what makes them special is stored apart, along the whole video.
+    static func canTrim(_ a: PHAsset, _ f: FileSizes) -> Bool {
+        if a.mediaType != .video { return a.mediaSubtypes.contains(.photoLive) && f.live > 0 && f.raw == 0 }
+        return a.duration > 0.3 && a.mediaSubtypes.isDisjoint(with: [.videoHighFrameRate, .videoCinematic, .spatialMedia])
     }
 
     /// Videos: four settings, from the best picture to the lightest. Side 0: the original size.
@@ -148,6 +165,7 @@ enum Compressor {
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.size(f.raw)))")) }
         if f.hiddenOriginal > 0 && (!keepsEdit(a, r) || isFrozen) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
+        if let t = r.trim { l.append(a.mediaType == .video ? String(localized: "What you cut: \(Format.seconds(a.duration - t.duration)) of \(Format.seconds(a.duration))") : String(localized: "The part of the motion you cut")) }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
         if !PhotosMetadata.canWriteText { l.append(String(localized: "Captions and keywords typed in Photos")) }
@@ -543,12 +561,42 @@ enum Compressor {
 
     private static let apac: FourCharCode = 0x61706163       // "apac", Apple's spatial audio
 
+    /// Only trims: the part that stays keeps its quality, and the result is never heavier than the original.
+    static func trimVideo(_ src: URL, _ t: Trim, output: URL, date: Date? = nil, onProgress: @escaping @Sendable (Double) -> Void = { _ in }, isStopped: @escaping @Sendable () -> Bool = { false }) async throws {
+        for rate in [1, 0.85] {          // frames encoded again may weigh a little more than planned
+            try await encodeVideo(src, q: 100, maxSide: 0, output: output, trim: t, rate: rate, date: date, onProgress: onProgress, isStopped: isStopped)
+            if CompressionJob.bytes(output) < CompressionJob.bytes(src) { return }
+        }
+        throw CompressionError.message(String(localized: "Once trimmed, it would be heavier than the original, so it was left untouched."))
+    }
+
+    /// Reads a spatial audio track in full, and writes it the same way: same channels, same rate, and as many bits as Apple's cameras use.
+    private static func spatialSettings(_ f: CMFormatDescription) -> (read: [String: Any], write: [String: Any])? {
+        var size = 0
+        guard let b = CMAudioFormatDescriptionGetStreamBasicDescription(f)?.pointee, b.mChannelsPerFrame > 0, let l = CMAudioFormatDescriptionGetChannelLayout(f, sizeOut: &size), size > 0 else { return nil }
+        let common: [String: Any] = [AVSampleRateKey: b.mSampleRate, AVNumberOfChannelsKey: Int(b.mChannelsPerFrame), AVChannelLayoutKey: Data(bytes: l, count: size)]
+        return (common.merging([AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]) { a, _ in a },
+                common.merging([AVFormatIDKey: apac, AVEncoderBitRateKey: 96_000 * Int(b.mChannelsPerFrame)]) { a, _ in a })
+    }
+
     /// Encodes to HEVC. `excerpt`: only a few seconds, without sound (preview).
-    static func encodeVideo(_ src: URL, q: Int, maxSide: Int, output: URL, excerpt: CMTimeRange? = nil, date: Date? = nil,
+    /// `trim`: only that part is written, with its sound. At quality 100, its frames are copied as they are if the cut allows it, otherwise
+    /// encoded again with as many bits as the original had there; everything else is copied.
+    static func encodeVideo(_ src: URL, q: Int, maxSide: Int, output: URL, excerpt: CMTimeRange? = nil, trim: Trim? = nil, rate: Double = 1, date: Date? = nil,
                              onProgress: @escaping @Sendable (Double) -> Void, isStopped: @escaping @Sendable () -> Bool = { false }) async throws {
         try? FileManager.default.removeItem(at: output)
         let asset = AVURLAsset(url: src)
-        let i = try await videoInfo(src)
+        var i = try await videoInfo(src), cut: FrameTable.Cut?
+        if let trim {
+            guard let table = await FrameTable.read(asset) else { throw CompressionError.message(String(localized: "This video can't be trimmed, so it was left untouched.")) }
+            cut = table.cut(trim)
+            if let t = await Trim.stillTime(asset), t < cut!.range.start.seconds - 0.01 || t >= cut!.range.end.seconds {
+                throw CompressionError.message(String(localized: "The cut leaves out the moment the photo was taken, so it was left untouched."))
+            }
+            i.bitrate *= table.trim(from: trim.start, to: trim.end).share * i.duration / max(0.001, cut!.range.duration.seconds)
+            i.duration = cut!.range.duration.seconds
+        }
+        let isSameQuality = q >= 100, copiesFrames = isSameQuality && cut?.isClean == true
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CompressionError.message(String(localized: "This video can't be read.")) }
         if try await track.load(.mediaCharacteristics).contains(.containsStereoMultiviewVideo) { throw CompressionError.message(String(localized: "Spatial video: it would lose its depth, so it was left untouched.")) }
         let (size, transformation, formats) = try await track.load(.naturalSize, .preferredTransform, .formatDescriptions)
@@ -559,15 +607,18 @@ enum Compressor {
         let isTenBit = hdr || ((ext[kCMFormatDescriptionExtension_BitsPerComponent] as? Int) ?? 8) > 8
 
         let e = maxSide > 0 ? min(1, Double(maxSide) / Double(max(size.width, size.height))) : 1
-        let W = Int(size.width * e) / 2 * 2, H = Int(size.height * e) / 2 * 2
-        let kbps = bitrate(i, q, maxSide)
+        var W = Int(size.width * e) / 2 * 2, H = Int(size.height * e) / 2 * 2
+        // some cameras record a margin around the picture (the video of a Live Photo, for instance): it stays, with the area to show
+        let clean = e == 1 ? ext[kCMFormatDescriptionExtension_CleanAperture] as? [String: Any] : nil
+        if clean != nil || isSameQuality, let coded = fd.map(CMVideoFormatDescriptionGetDimensions) { W = Int(coded.width); H = Int(coded.height) }
+        let kbps = isSameQuality ? min(400_000, rate * (cut?.bitrate ?? i.bitrate * 1000) / 1000) : bitrate(i, q, maxSide)
 
-        let reader = try AVAssetReader(asset: asset)
-        if let excerpt { reader.timeRange = excerpt }
+        let reader = try AVAssetReader(asset: asset), part = cut?.range ?? excerpt, startTime = part?.start ?? .zero
+        if let part { reader.timeRange = part }
         let isFullRange = ext[kCMFormatDescriptionExtension_FullRangeVideo] as? Bool ?? false       // videos from some apps: the same blacks and whites
         let format = isTenBit ? (isFullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
                          : (isFullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-        let videoOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: format])
+        let videoOutput = AVAssetReaderTrackOutput(track: track, outputSettings: copiesFrames ? nil : [kCVPixelBufferPixelFormatTypeKey as String: format])
         videoOutput.alwaysCopiesSampleData = false
         reader.add(videoOutput)
 
@@ -587,7 +638,12 @@ enum Compressor {
             ] as [String: Any],
         ]
         if colorProperties.count == 3 { videoSettings[AVVideoColorPropertiesKey] = colorProperties }
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        if let clean {
+            let keys = [(AVVideoCleanApertureWidthKey, kCMFormatDescriptionKey_CleanApertureWidth), (AVVideoCleanApertureHeightKey, kCMFormatDescriptionKey_CleanApertureHeight),
+                        (AVVideoCleanApertureHorizontalOffsetKey, kCMFormatDescriptionKey_CleanApertureHorizontalOffset), (AVVideoCleanApertureVerticalOffsetKey, kCMFormatDescriptionKey_CleanApertureVerticalOffset)]
+            videoSettings[AVVideoCleanApertureKey] = Dictionary(uniqueKeysWithValues: keys.compactMap { k, x in clean[x as String].map { (k, $0) } })
+        }
+        let videoInput = copiesFrames ? AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: fd) : AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.transform = transformation
         // the same clock as the original: once rounded, the times of very close frames merge and frames disappear
         videoInput.mediaTimeScale = try await track.load(.naturalTimeScale)
@@ -612,7 +668,7 @@ enum Compressor {
             }
             if let p = aac ?? tracks.first {
                 let f = try await p.load(.formatDescriptions).first
-                if aac != nil {
+                if aac != nil || isSameQuality {
                     audioOutput = AVAssetReaderTrackOutput(track: p, outputSettings: nil)
                     audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: f)
                 } else {
@@ -630,8 +686,11 @@ enum Compressor {
             // spatial audio (iPhone 16 and newer): one more track, next to the stereo one
             for p in try await asset.loadTracks(withMediaType: .audio) {
                 guard let f = try await p.load(.formatDescriptions).first, CMFormatDescriptionGetMediaSubType(f) == apac else { continue }
-                let o = AVAssetReaderTrackOutput(track: p, outputSettings: nil)
-                let x = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: f)
+                // it can only be read from one of its complete packets, more than a second apart: cut at the start, it is encoded again
+                let isCopied = startTime <= CMTime(value: 1, timescale: 2000), again = isCopied ? nil : spatialSettings(f)
+                guard isCopied || again != nil else { throw CompressionError.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
+                let o = AVAssetReaderTrackOutput(track: p, outputSettings: again?.read)
+                let x = AVAssetWriterInput(mediaType: .audio, outputSettings: again?.write, sourceFormatHint: isCopied ? f : nil)
                 x.expectsMediaDataInRealTime = false
                 guard let audioInput, reader.canAdd(o), writer.canAdd(x) else { throw CompressionError.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
                 x.marksOutputTrackAsEnabled = try await p.load(.isEnabled)
@@ -677,27 +736,45 @@ enum Compressor {
 
         guard reader.startReading() else { throw reader.error ?? CompressionError.message(String(localized: "This video can't be read.")) }
         guard writer.startWriting() else { throw writer.error ?? CompressionError.message(String(localized: "This video can't be encoded.")) }
-        let startTime = excerpt?.start ?? .zero
         writer.startSession(atSourceTime: startTime)
-        let duration = (excerpt?.duration ?? CMTime(seconds: i.duration, preferredTimescale: 600)).seconds
+        let duration = (part?.duration ?? CMTime(seconds: i.duration, preferredTimescale: 600)).seconds
 
         var transferSession: VTPixelTransferSession?
-        if adaptor != nil { VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transferSession) }
+        if adaptor != nil {
+            VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transferSession)
+            // without the margin, if there is one
+            if let transferSession { VTSessionSetProperty(transferSession, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_CropSourceToCleanAperture) }
+        }
+
+        // a copied track gives its samples on its own clock, a decoded one on that of the video
+        var shifts: [ObjectIdentifier: CMTime] = [:]
+        for o in [videoOutput, audioOutput].compactMap({ $0 }) + passthrough.map(\.0) where cut != nil && o.outputSettings == nil {
+            if let m = try await o.track.load(.segments).first(where: { !$0.isEmpty })?.timeMapping { shifts[ObjectIdentifier(o)] = m.target.start - m.source.start }
+        }
+        /// The next samples to write: all of them, or only those of the part that stays.
+        @Sendable func pull(_ o: AVAssetReaderTrackOutput) -> [CMSampleBuffer]? {
+            while let b = o.copyNextSampleBuffer() {
+                guard let cut else { return [b] }
+                let l = cut.pieces(b, of: o.track.mediaType, shift: shifts[ObjectIdentifier(o)] ?? .zero)
+                if !l.isEmpty { return l }
+            }
+            return nil
+        }
 
         let images = FrameCounter()
         await withTaskGroup(of: Void.self) { g in
             for (o, x) in passthrough {
                 g.addTask {
                     await pump(x) {
-                        guard !isStopped(), let b = o.copyNextSampleBuffer() else { return false }
-                        return x.append(b)
+                        guard !isStopped(), let l = pull(o) else { return false }
+                        return l.allSatisfy(x.append)
                     }
                 }
             }
             g.addTask {
                 await pump(videoInput) {
                     if isStopped() { return false }
-                    guard let b = videoOutput.copyNextSampleBuffer() else { return false }
+                    guard let b = pull(videoOutput)?.first else { return false }
                     if CMSampleBufferGetNumSamples(b) > 0 { images.record(CMSampleBufferGetPresentationTimeStamp(b).seconds) }
                     let t = CMSampleBufferGetPresentationTimeStamp(b)
                     if duration > 0 { onProgress(min(1, (t - startTime).seconds / duration)) }
@@ -707,7 +784,13 @@ enum Compressor {
                         guard let dst else { return false }
                         VTPixelTransferSessionTransferImage(transferSession, from: src, to: dst)
                         CVBufferPropagateAttachments(src, dst)
-                        return adaptor.append(dst, withPresentationTime: t)
+                        CVBufferRemoveAttachment(dst, kCVImageBufferCleanApertureKey)
+                        guard cut != nil else { return adaptor.append(dst, withPresentationTime: t) }
+                        var timing = CMSampleTimingInfo(duration: CMSampleBufferGetDuration(b), presentationTimeStamp: t, decodeTimeStamp: .invalid), f: CMFormatDescription?, o: CMSampleBuffer?
+                        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: dst, formatDescriptionOut: &f)
+                        guard let f else { return false }
+                        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: dst, formatDescription: f, sampleTiming: &timing, sampleBufferOut: &o)
+                        return o.map(videoInput.append) ?? false
                     }
                     return videoInput.append(b)
                 }
@@ -716,8 +799,8 @@ enum Compressor {
                 g.addTask {
                     await pump(audioInput) {
                         if isStopped() { return false }
-                        guard let b = audioOutput.copyNextSampleBuffer() else { return false }
-                        return audioInput.append(b)
+                        guard let l = pull(audioOutput) else { return false }
+                        return l.allSatisfy(audioInput.append)
                     }
                 }
             }
@@ -727,6 +810,7 @@ enum Compressor {
             throw CancellationError()
         }
         if reader.status == .failed { writer.cancelWriting(); throw reader.error ?? CompressionError.message(String(localized: "This video can't be read.")) }
+        if let cut { writer.endSession(atSourceTime: cut.range.end) }
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? CompressionError.message(String(localized: "This video can't be encoded.")) }
 
@@ -735,21 +819,25 @@ enum Compressor {
             let takenAt = try await meta.first { $0.identifier == .quickTimeMetadataCreationDate }?.load(.dateValue)
             if let s = takenAt.map({ UInt64(max(0, $0.timeIntervalSince1970 + MovieDates.since1904)) }) ?? MovieDates.read(src) { try MovieDates.write(s, in: output) }
         }
-        if excerpt == nil { try await verify(video: output, original: asset, images: images.value, sound: audioInput != nil, isStopped: isStopped) }
+        if excerpt == nil { try await verify(video: output, original: asset, images: images.value, sound: audioInput != nil, cut: cut, isStopped: isStopped) }
     }
 
     /// Reads the whole result back: each track has its full length, and every frame decodes.
-    static func verify(video f: URL, original: AVURLAsset, images: Int, sound: Bool, isStopped: @escaping @Sendable () -> Bool = { false }) async throws {
+    /// `cut`: the part that was to stay. Then nothing else may be left in the file, not even hidden, and it must begin and end on the same pictures.
+    static func verify(video f: URL, original: AVURLAsset, images: Int, sound: Bool, cut: FrameTable.Cut? = nil, isStopped: @escaping @Sendable () -> Bool = { false }) async throws {
         let n = AVURLAsset(url: f)
         for t in [AVMediaType.video, .audio] where t == .video || sound {
             guard let a = try await original.loadTracks(withMediaType: t).first, let b = try await n.loadTracks(withMediaType: t).first else { throw CompressionError.message(String(localized: "The result is incomplete.")) }
-            let da = try await a.load(.timeRange).duration.seconds, db = try await b.load(.timeRange).duration.seconds
-            guard abs(da - db) <= max(0.3, 0.01 * da) else { throw CompressionError.message(String(localized: "The result is incomplete.")) }
+            var expected = try await a.load(.timeRange)
+            if let cut { expected = expected.intersection(cut.range) }
+            let da = expected.duration.seconds, db = try await b.load(.timeRange).duration.seconds
+            guard abs(da - db) <= (cut == nil ? max(0.3, 0.01 * da) : 0.1) else { throw CompressionError.message(String(localized: "The result is incomplete.")) }
         }
         let audioTracks = try await original.loadTracks(withMediaType: .audio), keptTracks = try await n.loadTracks(withMediaType: .audio)
         for p in audioTracks {
             guard let f = try await p.load(.formatDescriptions).first, CMFormatDescriptionGetMediaSubType(f) == apac else { continue }
-            guard keptTracks.count >= 2 else { throw CompressionError.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
+            let kept = try await keptTracks.last?.load(.timeRange).duration.seconds ?? 0
+            guard keptTracks.count >= 2, cut.map({ abs($0.range.duration.seconds - kept) < 0.15 }) ?? true else { throw CompressionError.message(String(localized: "Its spatial audio couldn't be kept, so it was left untouched.")) }
         }
         // when, where, with which camera and which lens: the same rule as for photos
         let before = try await information(original), after = try await information(n)
@@ -769,6 +857,35 @@ enum Compressor {
         }.value
         if isStopped() { throw CancellationError() }
         guard decoded >= images - 1, decoded > 0 else { throw CompressionError.message(String(localized: "The result is incomplete.")) }
+        if let cut { try await verify(n, cut, original) }
+    }
+
+    /// The checks of a trimmed video.
+    private static func verify(_ n: AVURLAsset, _ cut: FrameTable.Cut, _ original: AVURLAsset) async throws {
+        let hidden = try await Trim.hidden(n)
+        // sound: less than a tenth of a second, the silent packets that start a decoder and the end of the last packet
+        guard hidden.video < 0.002, hidden.sound < 0.1 else { throw CompressionError.message(String(localized: "Part of what was cut could still be read in the file, so it was left untouched.")) }
+        func frame(_ a: AVURLAsset, _ t: CMTime) async throws -> CGImage {
+            let g = AVAssetImageGenerator(asset: a)
+            g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
+            g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: 640, height: 640)
+            return try await g.image(at: t).image
+        }
+        let tick = CMTime(value: 1, timescale: 1000)
+        for t in [cut.range.start, max(cut.range.start, cut.times.last!)] {
+            let same = similarity(try await frame(original, t + tick), try await frame(n, t - cut.range.start + tick))
+            guard same > 80 else { throw CompressionError.message(String(localized: "The result doesn't start or end at the right moment, so it was left untouched.")) }
+        }
+        if let i = try await contentIdentifier(original), i != (try await contentIdentifier(n)) { throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched.")) }
+        if let before = await Trim.stillTime(original) {
+            guard let after = await Trim.stillTime(n), abs(before - cut.range.start.seconds - after) < 0.01 else { throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched.")) }
+        }
+    }
+
+    /// Identifier that links the video of a Live Photo to its picture.
+    static func contentIdentifier(_ a: AVAsset) async throws -> String? {
+        for m in try await a.load(.metadata) where m.identifier == .quickTimeMetadataContentIdentifier { return try await m.load(.stringValue) }
+        return nil
     }
 
     /// What a video says about itself: date, place, camera, software, lens, orientation. Title and caption may be updated: not included here.

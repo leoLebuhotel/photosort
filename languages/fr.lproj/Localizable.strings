@@ -559,3 +559,10 @@
 "Photo Sort couldn't update its file, probably because the disk is full. Your decisions are safe. Quit, free up some space, then open Photo Sort again: what you decide now won't be saved." = "Photo Sort n’a pas pu mettre à jour son fichier, sans doute parce que le disque est plein. Vos choix sont intacts. Quittez, libérez un peu de place, puis rouvrez Photo Sort : ce que vous choisissez maintenant ne sera pas enregistré.";
 "picture" = "image";
 "video" = "vidéo";
+"What you cut: %@ of %@" = "Ce que vous coupez : %@ sur %@";
+"The part of the motion you cut" = "La partie de l’animation que vous coupez";
+"This video can't be trimmed, so it was left untouched." = "Cette vidéo ne peut pas être coupée, donc elle est restée intacte.";
+"Once trimmed, it would be heavier than the original, so it was left untouched." = "Une fois coupée, elle serait plus lourde que l’original, donc elle est restée intacte.";
+"The cut leaves out the moment the photo was taken, so it was left untouched." = "La coupe enlève le moment où la photo a été prise, donc elle est restée intacte.";
+"Part of what was cut could still be read in the file, so it was left untouched." = "Une partie de ce qui était coupé restait lisible dans le fichier, donc l’original est resté intact.";
+"The result doesn't start or end at the right moment, so it was left untouched." = "Le résultat ne commence ou ne finit pas au bon moment, donc l’original est resté intact.";
