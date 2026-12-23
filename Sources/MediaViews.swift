@@ -402,6 +402,8 @@ struct MotionView: View {
             guard playback.viewID == key, playback.player != nil else { return }
             playback.watch(isWatched, sound: sound)
         }
+        // it arrives while L is already held down
+        .onChange(of: playback.player != nil) { if isWatched, playback.viewID == key { playback.watch(true, sound: sound) } }
         .onChange(of: sound) { if isWatched { playback.player?.isMuted = !sound } }
         .onDisappear { playback.leave(key) }
     }

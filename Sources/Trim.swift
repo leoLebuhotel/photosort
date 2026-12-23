@@ -54,7 +54,7 @@ struct FrameTable {
     /// nil if the frames can't be listed: a video that is only on iCloud, or one made of several pieces.
     static func read(_ a: AVAsset) async -> FrameTable? {
         guard let u = (a as? AVURLAsset)?.url, u.isFileURL, let t = try? await a.loadTracks(withMediaType: .video).first,
-              let (segments, r) = try? await t.load(.segments, .timeRange), t.canProvideSampleCursors else { return nil }
+              let (segments, r, isListed) = try? await t.load(.segments, .timeRange, .canProvideSampleCursors), isListed else { return nil }
         let l = segments.filter { !$0.isEmpty }
         guard l.count == 1, let m = l.first?.timeMapping, m.source.duration == m.target.duration else { return nil }
         let shift = m.target.start - m.source.start, bytes = Int(CompressionJob.bytes(u))
@@ -187,7 +187,7 @@ extension Trim {
         var video = 0.0, sound = 0.0
         for t in try await a.load(.tracks) where t.mediaType == .video || t.mediaType == .audio {
             let shown = try await t.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.source)
-            guard t.canProvideSampleCursors, let c = t.makeSampleCursorAtFirstSampleInDecodeOrder() else { throw CompressionError.message(String(localized: "The result can't be read.")) }
+            guard try await t.load(.canProvideSampleCursors), let c = t.makeSampleCursorAtFirstSampleInDecodeOrder() else { throw CompressionError.message(String(localized: "The result can't be read.")) }
             var h = 0.0
             repeat {
                 let s = c.presentationTimeStamp.seconds, e = s + c.currentSampleDuration.seconds

@@ -159,7 +159,12 @@ struct SortPage: View {
     private let margins = EdgeInsets(top: 50, leading: 24, bottom: 96, trailing: 24)       // room for the details above, and the buttons below
 
     /// Room for the strip too, when there is one. A Live Photo keeps it with or without its motion: the photo doesn't move when L is pressed.
-    private func margins(_ a: PHAsset) -> EdgeInsets { var m = margins; if canTrim(a) { m.bottom = 134 }; return m }
+    /// With similar photos under it too, there are two rows above the buttons.
+    private func margins(_ a: PHAsset) -> EdgeInsets {
+        var m = margins
+        if canTrim(a) { m.bottom = draft != nil || !similarPhotos(a).isEmpty ? 206 : 134 }
+        return m
+    }
 
     private func card(_ a: PHAsset) -> some View {
         GeometryReader { g in
