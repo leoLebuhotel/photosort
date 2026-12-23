@@ -8,7 +8,7 @@ import SwiftUI
 
 struct CompressionPanel: View {
     let asset: PHAsset
-    /// Live Photo: remove the motion, whatever the setting of the picture (L).
+    /// Live Photo: remove the motion, whatever the setting of the picture (L). The sorting page turns it on by default.
     @State var removesMotion = false
     let onConfirm: (CompressionSetting) -> Void
     @Environment(Library.self) private var library
@@ -183,7 +183,7 @@ struct CompressionPanel: View {
         HStack(spacing: 10) {
             Toggle("Remove the Live Photo motion (\(Format.size(sizes.live)))", isOn: $removesMotion).toggleStyle(.checkbox)
             Spacer()
-            Text("L to remove · hold L to watch, with sound").font(.caption).foregroundStyle(.secondary)
+            Text("L to remove it or put it back · hold L to watch, with sound").font(.caption).foregroundStyle(.secondary)
         }
     }
 

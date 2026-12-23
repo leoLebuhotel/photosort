@@ -34,7 +34,26 @@ final class DemoAsset: PHAsset, @unchecked Sendable {
     override var isFavorite: Bool { _favorite }
     override var isHidden: Bool { false }
     override var hasAdjustments: Bool { sizes.hiddenOriginal > 0 }
-    override var location: CLLocation? { seed % 3 == 0 ? CLLocation(latitude: 48.8584, longitude: 2.2945) : nil }
+    override var location: CLLocation? { place.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) } }
+
+    /// Made-up trips: a few cities, with every photo a little apart. Some photos have no place, others a place without a name.
+    var place: (name: PlaceName?, latitude: Double, longitude: Double)? {
+        let l: [(String?, String, Double, Double)] = [("Paris", "FR", 48.858, 2.294), ("Annecy", "FR", 45.899, 6.129), ("Lisbon", "PT", 38.711, -9.139), ("Paris", "FR", 48.886, 2.343), ("Kyoto", "JP", 35.012, 135.768),
+                                                      ("Chamonix", "FR", 45.924, 6.870), ("Porto", "PT", 41.141, -8.611), ("New York", "US", 40.713, -74.006), (nil, "", 43.2, -30.5)]
+        guard seed % 5 != 4 else { return nil }
+        let p = l[seed % l.count], shift = Double(seed % 7) * 0.004 + Double(variant) * 0.0002
+        return (p.0.map { PlaceName(city: $0, country: p.1) }, p.2 + shift, p.3 - shift)
+    }
+
+    var camera: CameraInfo {
+        switch seed % 6 {
+        case 0, 3: CameraInfo(make: "Apple", model: "iPhone 16 Pro", lens: "iPhone 16 Pro back triple camera 6.765mm f/1.78", focalLength: 24, aperture: 1.78, shutter: 1 / 120, iso: 80)
+        case 1: CameraInfo(make: "Canon", model: "Canon EOS R6", lens: "RF35mm F1.8 MACRO IS STM", focalLength: 35, aperture: 1.8, shutter: 1 / 500, iso: 100)
+        case 2: CameraInfo(make: "SONY", model: "ILCE-7M4", lens: "FE 24-70mm F2.8 GM II", focalLength: 52, aperture: 4, shutter: 1 / 250, iso: 400)
+        case 4: CameraInfo(make: "Apple", model: "iPhone 8", lens: "iPhone 8 front camera 2.87mm f/2.2", focalLength: 32, aperture: 2.2)
+        default: CameraInfo()
+        }
+    }
 
     var name: String { String(format: "IMG_%04d.%@", 1000 + seed * 4 + variant, _video ? "MOV" : "HEIC") }
 

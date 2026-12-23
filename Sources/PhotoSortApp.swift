@@ -1,5 +1,6 @@
 // Photo Sort: sort an Apple Photos library with the keyboard or by dragging: left to delete, right to keep,
 // down to compress. A sidebar, as in Photos; every action is also in the menus.
+import MapKit
 import Photos
 import SwiftUI
 
@@ -9,6 +10,7 @@ struct PhotoSortApp: App {
     @State private var analysis = Analysis()
     @State private var job = CompressionJob()
     @State private var people = People()
+    @State private var places = Places()
     @State private var nav: Navigation
 
     init() {
@@ -20,7 +22,7 @@ struct PhotoSortApp: App {
     var body: some Scene {
         Window("Photo Sort", id: "main") {
             RootView()
-                .environment(library).environment(analysis).environment(job).environment(people).environment(nav)
+                .environment(library).environment(analysis).environment(job).environment(people).environment(places).environment(nav)
                 .frame(minWidth: 860, minHeight: 580)
         }
         .defaultSize(width: 1240, height: 820)
@@ -96,6 +98,8 @@ final class Navigation {
     var showsInfo = false
     /// The people chosen on their page.
     var chosenPeople: [String] = []
+    /// What the map of the places showed last.
+    @ObservationIgnored var mapVisible: MKMapRect?
     /// Set by the sorting page while a photo is shown.
     @ObservationIgnored private var handler: (key: UUID, f: (Action) -> Void)?
     private(set) var canAct = false
@@ -128,6 +132,7 @@ struct AppMenus: Commands {
             goTo("Free Up Space", .freeSpace, "4")
             goTo("Review", .review, "5")
             if FaceRecognition.isAvailable { goTo("People", .people, "6") }
+            goTo("Places", .places, "7")
             Divider()
         }
         CommandMenu("Photo") {
@@ -171,6 +176,7 @@ struct RootView: View {
     @Environment(Analysis.self) private var analysis
     @Environment(CompressionJob.self) private var job
     @Environment(People.self) private var people
+    @Environment(Places.self) private var places
     @Environment(Navigation.self) private var nav
     @AppStorage("autoAnalyze") private var auto = true
     @AppStorage(People.settingKey) private var groupByPerson = true
@@ -202,6 +208,11 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled { await people.update(library, analysis, isActive: groupByPerson) }
         }
+        .task(id: "\(library.isLoaded)-\(library.allIDs.count)-\(library.allIDs.first ?? "")") {
+            guard library.isLoaded else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { await places.update(library) }
+        }
         .alert("Photo Sort", isPresented: Binding(get: { library.notice != nil }, set: { if !$0 { library.notice = nil } })) {
             Button("OK") { library.notice = nil }
         } message: { Text(library.notice ?? "") }
@@ -225,6 +236,7 @@ struct RootView: View {
         case let .suggestion(r): SuggestionPage(reason: r).id(r)
         case .freeSpace: FreeSpacePage()
         case .people: PeoplePage()
+        case .places: PlacesPage()
         case .similar: GroupsPage(duplicates: false).id("similar")
         case .review: ReviewPage()
         case .history: HistoryPage()
@@ -245,7 +257,7 @@ struct WelcomePage: View {
                 point("hand.draw", "Decide quickly", "Swipe or use the arrow keys: left to delete, right to keep, down to compress.")
                 point("sparkles.rectangle.stack", "Start with suggestions", "Duplicates, similar shots, blurry photos and old screenshots, found on this Mac.")
                 point("checkmark.shield", "Nothing changes until you confirm", "Your Mac asks every time, and deleted photos stay 30 days in Recently Deleted.")
-                point("lock", "Private", "Your photos stay on this Mac. Nothing is sent anywhere.")
+                point("lock", "Private", "Your photos stay on this Mac. They are never sent anywhere.")
             }
             .frame(maxWidth: 440).padding(.vertical, 36)
             if library.authorization == .denied || library.authorization == .restricted {

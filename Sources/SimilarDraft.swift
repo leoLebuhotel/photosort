@@ -11,7 +11,9 @@ struct SimilarDraft {
     private let previous: [String: Decision]
     private(set) var choices: [String: Decision]
     private(set) var stills: Set<String>             // Live Photos whose motion is removed, kept or compressed
-    private var undoStack: [(choices: [String: Decision], stills: Set<String>, openID: String?)] = []
+    /// Among them, those whose motion only goes away because they are compressed: any other choice brings it back.
+    private var byCompression: Set<String> = []
+    private var undoStack: [(choices: [String: Decision], stills: Set<String>, byCompression: Set<String>, openID: String?)] = []
     var openID: String? {                  // the photo open in full; nil: the grid
         didSet { if let openID { lastOpened = openID } else { gridSeen = true } }
     }
@@ -41,7 +43,8 @@ struct SimilarDraft {
     var canUndo: Bool { !undoStack.isEmpty }
 
     mutating func mark(_ id: String, _ c: Choice, setting: CompressionSetting? = nil) {
-        undoStack.append((choices, stills, openID))
+        undoStack.append((choices, stills, byCompression, openID))
+        if c != .compress { restoreMotion(id) }
         store(id, Decision(choice: c, setting: setting))
     }
 
@@ -49,12 +52,16 @@ struct SimilarDraft {
     private mutating func store(_ id: String, _ d: Decision) {
         choices[id] = d.setting == .still ? Decision(choice: .keep) : d
         guard d.choice == .compress, let r = d.setting, r.keptFile == nil else { return }
-        if r.removesMotion == true { stills.insert(id) } else { stills.remove(id) }
+        if r.removesMotion != true { stills.remove(id); byCompression.remove(id) }
+        else if stills.insert(id).inserted, d.setting != .still { byCompression.insert(id) }
     }
+
+    private mutating func restoreMotion(_ id: String) { if byCompression.remove(id) != nil { stills.remove(id) } }
 
     /// Removes the motion of a Live Photo, or puts it back, whatever the choice for the picture.
     mutating func toggleStill(_ id: String) {
-        undoStack.append((choices, stills, openID))
+        undoStack.append((choices, stills, byCompression, openID))
+        byCompression.remove(id)
         if stills.remove(id) == nil { stills.insert(id) }
     }
 
@@ -70,11 +77,11 @@ struct SimilarDraft {
 
     /// Keeping everything leaves what was to be compressed as it was.
     mutating func markAll(_ c: Choice) {
-        undoStack.append((choices, stills, openID))
-        for id in ids where choice(id) != c && !(c == .keep && choice(id) == .compress) { choices[id] = Decision(choice: c) }
+        undoStack.append((choices, stills, byCompression, openID))
+        for id in ids where choice(id) != c && !(c == .keep && choice(id) == .compress) { if c != .compress { restoreMotion(id) }; choices[id] = Decision(choice: c) }
     }
 
-    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, openID) = a } }
+    mutating func undo() { if let a = undoStack.popLast() { (choices, stills, byCompression, openID) = a } }
 
     /// The next photo; after the last one, the grid.
     mutating func advance() {

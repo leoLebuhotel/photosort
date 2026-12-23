@@ -2,7 +2,7 @@ PHOTO SORT 3
 ============
 
 Tidy your Photos library: keep, delete or compress, with suggestions made on your Mac.
-Nothing leaves your Mac, and nothing changes in Photos until you confirm.
+Your photos never leave your Mac, and nothing changes in Photos until you confirm.
 
 
 INSTALL (once)
@@ -35,7 +35,7 @@ Space or Z     zoom               pinch or double-click also work; Space plays o
 F favorite    A add to an album    C compare with a similar photo    S go through similar photos (G: in a grid)
 I details     M sound
 L              Live Photo: remove the motion (or put it back), then keep or compress as usual; the picture stays.
-               Hold L to watch the motion again, with sound.
+               The space it frees shows right away, and what compressing the picture too would give. Hold L to watch it, with sound.
 
 You can change the letters in Settings (Cmd-comma). Every action is also in the Photo menu.
 The filter button chooses photos or videos, the order, the size, a year, and a goal such as 10 minutes.
@@ -44,6 +44,7 @@ Similar photos, under the photo: click them (or press S) to go through them one 
 every sorting command. After the last one, a grid shows them all. G switches between the two at any time. In the grid, click Keep or
 Delete under each one (or press 1 to 9). "Next Photo" (Return) saves everything, and a single undo reverts it.
 "Main Photo Only" (Esc) leaves the grid without saving: your next choice applies only to the photo shown.
+Above the photo: megapixels, camera, lens and place. Click the place to see it on a map. I shows more details.
 You only see what has no decision yet. "Already Kept" in the sidebar shows the rest.
 
 
@@ -56,12 +57,19 @@ The filter button can also keep only photos with no one, one person, two, or a g
 To turn this off or erase it: Settings (Cmd-comma).
 
 
+PLACES
+------
+"Places" (Cmd-7) shows what is left to sort on a map. Zoom in and the groups split, zoom out and they come together; click a group to sort it.
+Next to the map: the cities where most is left, then every country and city. The map button shows a place without sorting it.
+Place names come from Photos, on your Mac. Only the map background is loaded, from Apple Maps, which sees the area shown.
+
+
 COMPRESS
 --------
 Left, right    go from one setting to the next (or 1 to 9)    Up, down    the quality, in "Custom"
 A before or after    C curtain, drag it across the picture    Return      confirm
 Videos: Original 70, 1080p 70, Original 60, 1080p 60; P prepares a 3-second preview.
-Live Photo: L removes the motion with any setting; "Still Photo" removes the motion and leaves the picture untouched.
+Live Photo: the motion goes away by default; L puts it back, or removes it; "Still Photo" removes the motion and leaves the picture untouched.
 
 
 SUGGESTIONS
@@ -81,6 +89,7 @@ FREE UP SPACE WITHOUT DELETING
   Edited Items    remove the hidden original that Photos keeps
   Videos          make large videos smaller
   RAW + JPEG      keep only one of the two files
+Cmd-A or Ctrl-A selects or deselects everything.
 
 
 REVIEW

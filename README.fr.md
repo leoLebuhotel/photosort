@@ -14,11 +14,13 @@ Elle peut aussi :
 - passer les photos semblables une par une ou en grille, et choisir lesquelles garder, supprimer ou compresser
 - compresser les grosses vidéos, retirer l'animation des Live Photos, ou ne garder que le RAW ou le JPEG quand il y a les deux
 - trier par personne, ou par plusieurs personnes ensemble, avec des visages reconnus sur le Mac
+- trier par lieu, sur une carte où les photos sont groupées, ou dans une liste de villes et de pays
+- afficher au-dessus de chaque photo les mégapixels, l'appareil, l'objectif et le lieu, pour savoir ce qu'on supprime
 - trier seulement une année, un album ou un type de photo, ou commencer par les fichiers les plus lourds
 
 ![Choisir entre des photos semblables](images/similar.jpg)
 
-Rien n'est supprimé pendant le tri. On revoit ses choix à la fin, macOS demande confirmation, et les photos supprimées restent 30 jours dans « Supprimés récemment ». Tout se passe sur le Mac. Je ferais quand même une sauvegarde avant.
+Rien n'est supprimé pendant le tri. On revoit ses choix à la fin, macOS demande confirmation, et les photos supprimées restent 30 jours dans « Supprimés récemment ». Tout se passe sur le Mac. Seules les cartes viennent d'Internet : Apple Plans voit la zone affichée, pas les photos. Je ferais quand même une sauvegarde avant.
 
 ## Installation
 
@@ -39,7 +41,7 @@ Il faut une version récente des outils en ligne de commande d'Apple (`xcode-sel
 ```bash
 git clone https://github.com/leoLebuhotel/photosort.git
 cd photosort
-./construire.sh --installer
+./build.sh --install
 ```
 
 Ça lance les tests et met l'app dans le dossier Applications. macOS peut redemander l'accès aux photos après chaque compilation.
@@ -59,7 +61,7 @@ cd photosort
 | C | Comparer avec une photo semblable |
 | S | Passer les semblables, une par une |
 | G | Semblables : passer de la grille au une par une |
-| L | Live Photo : retirer l'animation, ou maintenir pour la voir avec le son |
+| L | Live Photo : retirer l'animation et voir la place gagnée, ou maintenir pour la voir avec le son |
 | I | Infos |
 | Échap | Retour à l'accueil |
 
@@ -67,6 +69,6 @@ Les lettres se changent dans les réglages.
 
 ## Code
 
-Swift et SwiftUI, sans dépendance. L'app est en français et en anglais, le code et les commentaires sont en français.
+Swift et SwiftUI, sans dépendance. L'app est en français et en anglais, le code et les commentaires sont en anglais.
 
 Photos des captures : [Matthew Wiebe](https://unsplash.com/photos/U5rMrSI7Pn4) et [Philippe Wuyts](https://unsplash.com/photos/_h7aBovKia4), Unsplash.

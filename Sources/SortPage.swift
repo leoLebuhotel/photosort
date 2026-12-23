@@ -67,7 +67,8 @@ struct SortPage: View {
 
     private var suggestion: Reason? { if case let .suggestion(r) = source { r } else { nil } }
     private var isPeopleSource: Bool { if case .people = source { true } else { false } }
-    private func leavePage() { nav.destination = suggestion != nil ? .suggestions : isPeopleSource ? .people : .home }
+    private var isPlaceSource: Bool { if case .place = source { true } else { false } }
+    private func leavePage() { nav.destination = suggestion != nil ? .suggestions : isPeopleSource ? .people : isPlaceSource ? .places : .home }
 
     /// Suggestions keep their own order: the surest ones first. The filter and the sorting order don't apply to them.
     private func loadQueue() -> [String] { suggestion.map { analysis.suggestions($0, library) } ?? library.queue(source, nav.filter) }
@@ -98,12 +99,12 @@ struct SortPage: View {
         .focusEffectDisabled()
         .onKeyPress(phases: .all, action: handleKey)
         .overlay(alignment: .top) {
-            if let message { Text(message).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: Capsule()).padding(14).transition(.opacity).allowsHitTesting(false) }
+            if let message { Text(message).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: Capsule()).padding(.top, 52).transition(.opacity).allowsHitTesting(false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in livePress.stop() }
         .onChange(of: livePress.isPlaying) { if livePress.isPlaying && (zoom || compared != nil) { closeOverlay() } }
         .sheet(item: $compression, onDismiss: { focus = true }) { a in
-            CompressionPanel(asset: a, removesMotion: isStill(a)) { r in choose(.compress, setting: r, on: a) }
+            CompressionPanel(asset: a, removesMotion: compressesStill(a)) { r in choose(.compress, setting: r, on: a) }
         }
         .sheet(item: $album, onDismiss: { focus = true }) { a in AlbumPicker(asset: a) { showMessage($0) } }
         .onAppear {
@@ -141,6 +142,7 @@ struct SortPage: View {
             }
         }
         .overlay(alignment: .bottom) { controls(a).padding(.bottom, 16).padding(.horizontal, 16) }
+        .overlay(alignment: .top) { if !zoom && compared == nil { DetailStrip(asset: a).padding(.top, 10).padding(.horizontal, 16) } }
         .overlay(alignment: .topTrailing) {
             if (zoom || compared != nil) {
                 Button { closeOverlay() } label: { Image(systemName: "xmark").padding(4) }.buttonStyle(.bordered).buttonBorderShape(.circle).padding(14).help("Close (Esc)").accessibilityLabel("Close")
@@ -149,7 +151,7 @@ struct SortPage: View {
         .clipped()
     }
 
-    private let margins = EdgeInsets(top: 16, leading: 24, bottom: 96, trailing: 24)
+    private let margins = EdgeInsets(top: 50, leading: 24, bottom: 96, trailing: 24)       // room for the details above, and the buttons below
 
     private func card(_ a: PHAsset) -> some View {
         GeometryReader { g in
@@ -207,6 +209,7 @@ struct SortPage: View {
         VStack(spacing: 10) {
             if a.mediaType == .video && compared == nil { VideoControls(playback: playback) }
             if let draft { draftStrip(draft) } else if !similarPhotos(a).isEmpty && !zoom { similarStrip(a) }
+            if isStill(a), !zoom, compared == nil, let s = stillSizes(a) { stillSummary(a, s) }
             // narrow window: the date goes first
             ViewThatFits(in: .horizontal) { choiceButtons(a, date: true); choiceButtons(a, date: false) }
         }
@@ -256,6 +259,34 @@ struct SortPage: View {
     /// Will the motion of this Live Photo be removed?
     private func isStill(_ a: PHAsset) -> Bool { (draft?.stills ?? stills).contains(a.localIdentifier) }
 
+    /// When compressing, the motion goes away unless the person put it back.
+    private func compressesStill(_ a: PHAsset) -> Bool {
+        if isStill(a) { return true }
+        if let r = draft?.choices[a.localIdentifier]?.setting, r.keptFile == nil { return false }       // already compressed in the group, with its motion
+        return library.sizes(a).live > 0
+    }
+
+    /// What removing the motion frees, and what is left.
+    private func stillSizes(_ a: PHAsset) -> (freed: Int64, left: Int64)? {
+        let f = library.sizes(a), left = Compressor.estimate(a, .still, f)
+        return f.live > 0 && left < f.total ? (f.total - left, left) : nil
+    }
+
+    /// Shown as soon as L is pressed, before choosing: is it worth compressing the picture too?
+    private func stillSummary(_ a: PHAsset, _ s: (freed: Int64, left: Int64)) -> some View {
+        let f = library.sizes(a), both = Compressor.estimate(a, CompressionSetting(quality: 70, maxSide: 0, removesMotion: true), f)
+        return HStack(spacing: 8) {
+            Image(systemName: "livephoto.slash").foregroundStyle(.orange).accessibilityHidden(true)
+            Text("Without motion: \(Format.size(f.total)) → \(Format.size(s.left))").fontWeight(.medium)
+            Text("−\(Format.size(s.freed))").fontWeight(.semibold).foregroundStyle(.green)
+            if both < s.left - s.left / 20 { Text("Compressed too (↓): ≈ \(Format.size(both))").foregroundStyle(.secondary) }
+        }
+        .font(.callout).monospacedDigit().lineLimit(1).fixedSize()
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
     /// L: removes the motion, or puts it back. Nothing is saved before the choice that follows: keep, or compress.
     private func toggleMotion(_ a: PHAsset) {
         let id = a.localIdentifier
@@ -263,7 +294,10 @@ struct SortPage: View {
         if library.isProtected(id) { return showMessage(String(localized: "Protected: never compressed")) }
         if library.sizes(a).raw > 0 { return showMessage(String(localized: "RAW photo: keep only the RAW or the JPEG instead")) }
         if draft != nil { draft?.toggleStill(id) } else if stills.remove(id) == nil { stills.insert(id) }
-        showMessage(isStill(a) ? String(localized: "The motion will be removed, the picture stays") : String(localized: "The motion is kept"))
+        guard isStill(a) else { return showMessage(String(localized: "The motion is kept")) }
+        // in full, the summary above the buttons already says it
+        if let s = stillSizes(a) { if onGrid { showMessage(String(localized: "The motion will be removed: \(Format.size(s.freed)) freed, \(Format.size(s.left)) left")) } }
+        else { showMessage(String(localized: "The motion will be removed, the picture stays")) }
     }
 
     private func silenceMotion() { livePress.stop(); hoversLive = false }
@@ -430,6 +464,7 @@ struct SortPage: View {
         ToolbarItem(placement: .navigation) {
             if let draft { Button { goBack() } label: { Label("Back", systemImage: "chevron.left") }.help(onGrid || draft.isPristine ? "Back to the main photo (Esc)" : "Back to the grid (Esc)") }
             else if isPeopleSource { Button { leavePage() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to People (Esc)") }
+            else if isPlaceSource { Button { leavePage() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to Places (Esc)") }
             else if suggestion == nil { Button { leavePage() } label: { Label("Home", systemImage: "chevron.left") }.help("Back to Home (Esc)") }
             else { Button { leavePage() } label: { Label("Back", systemImage: "chevron.left") }.help("Back to Suggestions (Esc)") }
         }
@@ -609,7 +644,8 @@ struct SortPage: View {
         let reason: Reason? = c != .delete ? nil : similarPhotos(a).contains { library.choice($0) != .delete } ? .similar : suggestion
         // without motion: if kept, the picture stays untouched; if compressed, the panel already took it into account
         let isStill = c == .keep && stills.contains(id)
-        if c == .compress, let r = setting, r.keptFile == nil { if r.removesMotion == true { stills.insert(id) } else { stills.remove(id) } }
+        // the motion put back in the panel; removed there, it only goes with the compression: undo, then Keep, keeps it
+        if c == .compress, let r = setting, r.keptFile == nil, r.removesMotion != true { stills.remove(id) }
         let d = Decision(choice: isStill ? .compress : c, setting: isStill ? .still : setting, reason: reason)
         library.decide(id, d)
         tally(a, d)

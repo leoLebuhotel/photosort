@@ -50,7 +50,8 @@ struct FreeSpacePage: View {
                     PhotoGrid(items: l, selection: $selection, previewed: $previewed) { a in Text("Frees \(Format.size(gain(a)))") }.padding(20)
                 }
                 HStack(spacing: 12) {
-                    Button(selection.count == l.count ? "Deselect All" : "Select All") { selection = selection.count == l.count ? [] : Set(l.map(\.id)) }
+                    Button(selection.count == l.count ? "Deselect All" : "Select All") { toggleAll(l) }.keyboardShortcut("a").help("Select or deselect everything (⌘A or Ctrl-A)")
+                        .background { Button("Select All") { toggleAll(l) }.keyboardShortcut("a", modifiers: .control).hidden().accessibilityHidden(true) }
                     Text("\(Format.n(l.count, .item)), up to \(Format.size(total))").foregroundStyle(.secondary)
                     Spacer()
                     let c = l.filter { selection.contains($0.id) }
@@ -102,6 +103,8 @@ struct FreeSpacePage: View {
         let f = library.sizes(a)
         return max(0, f.total - Compressor.estimate(a, r, f))
     }
+
+    private func toggleAll(_ l: [PHAsset]) { selection = selection.count == l.count ? [] : Set(l.map(\.id)) }
 
     private func addToReview(_ l: [PHAsset]) {
         library.decide(Dictionary(uniqueKeysWithValues: l.compactMap { a in setting(a).map { (a.id, Decision?.some(Decision(choice: .compress, setting: $0))) } }))

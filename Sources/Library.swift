@@ -81,6 +81,10 @@ final class Library {
     private(set) var peopleIndex = PeopleIndex()
     func apply(_ g: PeopleIndex) { peopleIndex = g; version += 1 }
 
+    /// Where each photo was taken, found by `Places`.
+    private(set) var placeIndex = PlaceIndex()
+    func apply(_ p: PlaceIndex) { placeIndex = p; version += 1 }
+
     var allIDs: [String] { l.allIDs }
     var months: [MonthGroup] { l.months }
     var albums: [Album] { l.albums }
@@ -232,6 +236,8 @@ final class Library {
                 case .anyOfThem: e.contains { $0.contains(id) }
                 }
             }
+        case let .place(.group(g)): return l.allIDs.filter { g.ids.contains($0) }
+        case let .place(p): return l.allIDs.filter { p.accepts(placeIndex.spots[$0]) }
         case .suggestion: return []                    // the analysis knows them
         }
     }
@@ -246,6 +252,14 @@ final class Library {
         case let .suggestion(r): return r.title
         case .kept: return String(localized: "Already Kept")
         case .onThisDay: return String(localized: "On This Day")
+        case let .place(p):
+            switch p {
+            case let .country(c): return PlaceName.countryName(c)
+            case let .city(c, v): return PlaceName(city: v, country: c).title
+            case .unnamed: return String(localized: "Place Without a Name")
+            case .nowhere: return String(localized: "No Location")
+            case let .group(g): return g.title
+            }
         case let .people(p, r):
             let names = p.compactMap { peopleIndex.names[$0] }
             guard names.count == p.count else { return p.count == 1 ? String(localized: "One Person") : String(localized: "\(Format.number(p.count)) People") }
@@ -297,6 +311,12 @@ final class Library {
                 if l.days[i] == md && l.years[i] < yr { c["onThisDay", default: 0] += 1 }
                 if let k = l.monthKey[id] { c["m" + k, default: 0] += 1 }
                 c["y\(l.years[i])", default: 0] += 1
+                if placeIndex.isReady {
+                    if let s = placeIndex.spots[id] {
+                        c["g" + (s.name?.country ?? "?"), default: 0] += 1
+                        if let n = s.name, let v = n.city { c["g\(n.country)|\(v)", default: 0] += 1 }
+                    } else { c["g-", default: 0] += 1 }
+                }
             case .keep: c["kept", default: 0] += 1
             default: break
             }

@@ -14,11 +14,13 @@ It can also:
 - go through similar photos one by one or in a grid, and choose which ones to keep, delete or compress
 - compress big videos, remove the motion from Live Photos, or keep only the RAW or the JPEG when you have both
 - sort by person, or by several people together, with faces recognized on your Mac
+- sort by place, from a map where photos are grouped, or from a list of cities and countries
+- show the megapixels, camera, lens and place above each photo, so you know what you're about to delete
 - sort just one year, one album, one type of photo, or start with the biggest files
 
 ![Choosing between similar photos](images/similar.jpg)
 
-Nothing is deleted while you sort. You review your choices at the end, macOS asks for confirmation, and deleted photos stay in Recently Deleted for 30 days. Everything happens on your Mac. I'd still make a backup first.
+Nothing is deleted while you sort. You review your choices at the end, macOS asks for confirmation, and deleted photos stay in Recently Deleted for 30 days. Everything happens on your Mac. Only maps are loaded from the internet: Apple Maps sees the area shown, not your photos. I'd still make a backup first.
 
 ## Install
 
@@ -39,7 +41,7 @@ You need a recent version of Apple's command line tools (`xcode-select --install
 ```bash
 git clone https://github.com/leoLebuhotel/photosort.git
 cd photosort
-./construire.sh --installer
+./build.sh --install
 ```
 
 This runs the tests and puts the app in your Applications folder. macOS may ask for access to your photos again after each build.
@@ -59,7 +61,7 @@ This runs the tests and puts the app in your Applications folder. macOS may ask 
 | C | Compare with a similar photo |
 | S | Go through the similar photos, one by one |
 | G | Similar photos: switch between the grid and one by one |
-| L | Live Photo: remove the motion, or hold to watch it with sound |
+| L | Live Photo: remove the motion and see how much it frees, or hold to watch it with sound |
 | I | Info |
 | Esc | Back to the home page |
 
@@ -67,6 +69,6 @@ Letters can be changed in the settings.
 
 ## Code
 
-Swift and SwiftUI, no dependencies. The app is in English and French, the code and comments are in French.
+Swift and SwiftUI, no dependencies. The app is in English and French, the code and comments are in English.
 
 Photos in the screenshots: [Matthew Wiebe](https://unsplash.com/photos/U5rMrSI7Pn4) and [Philippe Wuyts](https://unsplash.com/photos/_h7aBovKia4), Unsplash.

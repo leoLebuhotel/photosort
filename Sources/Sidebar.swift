@@ -26,6 +26,7 @@ struct Sidebar: View {
             }
             Section("Library") {
                 if people.visible { row("People", "person.2", nil, .people) }
+                row("Places", "map", nil, .places)
                 DisclosureGroup(isExpanded: $yearsOpen) {
                     ForEach(yearList, id: \.0) { yr, months in
                         DisclosureGroup(isExpanded: Binding(get: { openYears.contains(yr) }, set: { if $0 { openYears.insert(yr) } else { openYears.remove(yr) } })) {

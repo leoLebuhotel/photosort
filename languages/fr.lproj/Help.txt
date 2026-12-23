@@ -2,7 +2,7 @@ PHOTO SORT 3
 ============
 
 Rangez votre photothèque : garder, supprimer ou compresser, avec des suggestions faites sur votre Mac.
-Rien ne quitte votre Mac, et rien ne change dans Photos sans votre accord.
+Vos photos ne quittent jamais votre Mac, et rien ne change dans Photos sans votre accord.
 
 
 ACCUEIL
@@ -23,7 +23,7 @@ Espace ou Z      zoom             pincer ou double-cliquer aussi ; pour une vid�
 F favori    A ajouter à un album    C comparer avec une semblable    S passer les semblables ensemble (G : en grille)
 I infos     M son
 L           Live Photo : retirer l'animation (ou la remettre), puis gardez ou compressez comme d'habitude ; l'image reste.
-            Maintenez L pour revoir l'animation avec le son.
+            La place gagnée s'affiche aussitôt, et ce que donnerait une compression en plus. Maintenez L pour la revoir avec le son.
 
 Les lettres se changent dans les réglages (Cmd-virgule). Toutes les actions sont aussi dans le menu Photo.
 Le bouton de filtre choisit photos ou vidéos, l'ordre, la taille, une année, et un objectif comme 10 minutes.
@@ -32,6 +32,7 @@ Photos semblables, sous la photo : un clic (ou S) les passe une par une, la prin
 commandes du tri. Après la dernière, la grille les montre toutes. G passe de l'une à l'autre à tout moment. Dans la grille, cliquez
 Garder ou Supprimer sous chacune (ou les touches 1 à 9). « Suivant » (Entrée) enregistre le tout, et une seule annulation le défait.
 « Photo principale seule » (Échap) quitte la grille sans rien enregistrer : le choix suivant ne vaut que pour la photo affichée.
+Au-dessus de la photo : mégapixels, appareil, objectif et lieu. Un clic sur le lieu le montre sur une carte. I donne plus de détails.
 Vous ne voyez que ce qui n'a pas encore de décision. « Déjà gardées », dans la barre latérale, montre le reste.
 
 
@@ -44,12 +45,20 @@ Le bouton de filtre garde aussi, si vous voulez, les photos sans personne, avec 
 Pour couper ou tout effacer : réglages (Cmd-virgule).
 
 
+LIEUX
+-----
+« Lieux » (Cmd-7) montre sur une carte ce qui reste à trier. En zoomant, les groupes se séparent ; en dézoomant, ils se rassemblent.
+Cliquez sur un groupe pour le trier. À côté de la carte : les villes où il reste le plus à trier, puis tous les pays et leurs villes.
+Le bouton carte montre un lieu sans lancer le tri. Les noms de lieux viennent de Photos, sur votre Mac.
+Seul le fond de carte est chargé, depuis Apple Plans, qui voit la zone affichée.
+
+
 COMPRESSER
 ----------
 Gauche, droite    passer d'un réglage à l'autre (ou 1 à 9)     Haut, bas    la qualité, dans « Personnalisé »
 A avant ou après      C rideau, à glisser sur l'image          Entrée       valider
 Vidéos : Original 70, 1080p 70, Original 60, 1080p 60 ; P prépare un aperçu de 3 secondes.
-Live Photo : L retire l'animation, quel que soit le réglage ; « Photo fixe » la retire et laisse l'image intacte.
+Live Photo : l'animation est retirée d'office ; L la remet, ou la retire ; « Photo fixe » la retire et laisse l'image intacte.
 
 
 SUGGESTIONS
@@ -69,6 +78,7 @@ LIBÉRER DE LA PLACE SANS SUPPRIMER
   Éléments retouchés    retirer l'original caché que Photos conserve
   Vidéos                alléger les grosses vidéos
   RAW + JPEG            ne garder qu'un des deux fichiers
+Cmd-A ou Ctrl-A sélectionne ou désélectionne tout.
 
 
 REVUE

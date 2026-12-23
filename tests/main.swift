@@ -3,6 +3,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
+import MapKit
 import Photos
 import SQLite3
 
@@ -194,6 +195,15 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     lf.undo()
     check(lf.stills.contains("d"), "removing the motion can be undone too")
 
+    var ld = SimilarDraft(mainID: "a", ids: ["b"])
+    ld.mark("a", .compress, setting: CompressionSetting(quality: 70, maxSide: 0, removesMotion: true)); ld.mark("a", .keep)
+    check(ld.decisions(present: four)["a"]?.choice == .keep, "compressed without motion, then kept after all: the motion stays")
+    ld.undo()
+    check(ld.decisions(present: four)["a"]?.setting?.removesMotion == true && ld.stills == ["a"], "… and undo brings the compression back, without motion")
+    ld = SimilarDraft(mainID: "a", ids: ["b"]); ld.toggleStill("a")
+    ld.mark("a", .compress, setting: CompressionSetting(quality: 70, maxSide: 0, removesMotion: true)); ld.mark("a", .keep)
+    check(ld.decisions(present: four)["a"]?.setting == .still, "motion removed by hand first: it still goes away when kept")
+
     title("L key")
     let ap = LivePress()
     var shortPresses = 0
@@ -322,6 +332,37 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     }
     people.erase(lib)
     check(people.list.isEmpty && lib.peopleIndex.photos.isEmpty, "erasing forgets everything")
+
+    title("Sort by place")
+    let places = Places()
+    await places.update(lib)
+    let spots = lib.placeIndex.spots
+    func isAt(_ c: String?, _ v: String? = nil) -> Set<String> { Set(lib.allIDs.filter { id in let p = (lib.asset(id) as! DemoAsset).place; return p != nil && p?.name?.country == c && (v == nil || p?.name?.city == v) }) }
+    check(lib.placeIndex.isReady && spots.count == lib.allIDs.filter { lib.asset($0)?.location != nil }.count, "every photo with coordinates is on the map")
+    check(Set(lib.ids(.place(.city("FR", "Paris")))) == isAt("FR", "Paris") && Set(lib.ids(.place(.country("FR")))) == isAt("FR") && !isAt("FR", "Paris").isEmpty, "a city and a country have exactly their photos")
+    check(Set(lib.ids(.place(.unnamed))) == isAt(nil) && Set(lib.ids(.place(.nowhere))) == Set(lib.allIDs.filter { lib.asset($0)?.location == nil }), "photos without a name or without a place are kept apart")
+    let pc = lib.counts(Filter())
+    check([PlaceChoice.country("FR"), .city("FR", "Paris"), .city("JP", "Kyoto"), .unnamed, .nowhere].allSatisfy { (pc[$0.key] ?? 0) == lib.remaining(.place($0), Filter()) }, "the number shown is the number to sort")
+    let secondRun = Places(), savedNames = lib.placeIndex.spots.compactMapValues(\.name)
+    await secondRun.update(lib)
+    var inPlaces = 0
+    try lib.database.read("SELECT COUNT(*) FROM place") { inPlaces = Int($0.int(0)) }
+    check(inPlaces == savedNames.count && lib.placeIndex.spots.compactMapValues(\.name) == savedNames, "place names are saved for the next launch")
+    let mp = lib.allIDs.compactMap { spots[$0] }.map { MKMapPoint($0.coordinate) }
+    let levels = [1e7, 1e6, 1e5, 1e4, 1e3].map { MapGrouping.groups(mp, cell: $0) }
+    check(levels.allSatisfy { $0.flatMap { $0 }.sorted() == Array(mp.indices) }, "each photo is in one group, at every zoom level")
+    check(zip(levels, levels.dropFirst()).allSatisfy { $0.count <= $1.count } && levels[0].count < levels[4].count, "zooming in splits the groups")
+    check(MapGrouping.groups([MKMapPoint(x: 999, y: 5), MKMapPoint(x: 1001, y: 5)], cell: 1000).count == 1, "two photos on either side of a grid line stay together")
+    let aPlace = MapGroup(ids: Set(lib.allIDs.prefix(3)), title: "x")
+    check(lib.ids(.place(.group(aPlace))) == Array(lib.allIDs.prefix(3)) && lib.title(.place(.group(aPlace))) == "x", "a group clicked on the map gives its photos, newest first")
+
+    title("Camera and place")
+    let ip = CameraInfo(make: "Apple", model: "iPhone 16 Pro", lens: "iPhone 16 Pro back triple camera 6.765mm f/1.78", focalLength: 24, aperture: 1.78)
+    check(ip.camera == "iPhone 16 Pro" && ip.lens == nil && ip.optics?.hasPrefix("24 mm ƒ/1") == true, "iPhone: the lens isn't repeated")
+    check(CameraInfo(make: "NIKON CORPORATION", model: "NIKON Z 6").camera == "NIKON Z 6" && CameraInfo(make: "SONY", model: "ILCE-7M4", lens: "FE 35mm F1.4 GM").camera == "Sony ILCE-7M4", "the brand is written once")
+    check(CameraInfo(make: " ", model: "", lens: nil, focalLength: 0, aperture: 0, iso: 0).isEmpty, "empty fields are ignored")
+    check(PhotosMetadata.place(Data()) == nil && PhotosMetadata.place(Data("not a place".utf8)) == nil, "an unreadable place is ignored")
+    check(Format.coordinate(.init(latitude: -33.86, longitude: 151.21)).contains("33"), "without a name, the coordinates are shown")
 
     title("Prepared versions")
     let reg = CompressionSetting(quality: 70, maxSide: 0)

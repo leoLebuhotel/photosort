@@ -8,6 +8,7 @@ struct InfoPanel: View {
     @Environment(Library.self) private var library
     @State private var name = ""
     @State private var photoText: PhotoText?
+    @State private var details: PhotoDetails.Found?
 
     var body: some View {
         let f = library.sizes(asset), albums = library.albums(of: asset)
@@ -15,8 +16,16 @@ struct InfoPanel: View {
             Section {
                 row("Name", name)
                 row("Date", "\(Format.date(asset.creationDate)) \(Format.time(asset.creationDate))")
-                row("Dimensions", "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                row("Dimensions", "\(asset.pixelWidth) × \(asset.pixelHeight) · \(Format.definition(asset))")
                 if asset.mediaType == .video { row("Duration", Format.duration(asset.duration)) }
+            }
+            if let c = details?.camera, !c.isEmpty {
+                Section("Camera") {
+                    if let x = c.camera { row("Camera", x) }
+                    if let x = c.lens { row("Lens", x) }
+                    if let x = c.optics { row("Focal length and aperture", x) }
+                    if let x = c.exposure { row("Exposure", x) }
+                }
             }
             Section("Albums") {
                 if albums.isEmpty { Text("Not in an album").foregroundStyle(.secondary) }
@@ -32,7 +41,8 @@ struct InfoPanel: View {
             }
             if let l = asset.location {
                 Section("Location") {
-                    if let u = URL(string: "maps://?ll=\(l.coordinate.latitude),\(l.coordinate.longitude)&q=\(l.coordinate.latitude),\(l.coordinate.longitude)") { Link("Show in Maps", destination: u) }
+                    PlaceButton(coordinate: l.coordinate, name: details?.place)
+                    if details?.place != nil { Text(Format.coordinate(l.coordinate)).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
             }
             Section("Storage") {
@@ -45,9 +55,11 @@ struct InfoPanel: View {
         .formStyle(.grouped)
         .task(id: asset.localIdentifier) {
             let a = asset
-            name = ""; photoText = nil
+            name = ""; photoText = nil; details = PhotoDetails.known(asset)
             let r = await Task.detached { (Compressor.name(a), PhotosMetadata.text(a)) }.value
+            let d = await PhotoDetails.load(a)
             guard !Task.isCancelled else { return }
+            details = d
             (name, photoText) = r
         }
     }

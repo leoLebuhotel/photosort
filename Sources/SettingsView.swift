@@ -129,7 +129,8 @@ private struct DataSettings: View {
                 }
             } footer: { Text("Your decisions are backed up once a day, and the last 14 backups are kept. If the file is ever damaged, the latest backup is restored automatically. Photos themselves are never copied.").font(.caption).foregroundStyle(.secondary) }
             Section {
-                Label("Your photos stay on this Mac. Nothing is sent anywhere.", systemImage: "lock")
+                Label("Your photos stay on this Mac. They are never sent anywhere.", systemImage: "lock")
+                Label("Maps are the only thing loaded from the internet: Apple Maps sees the area shown, not your photos.", systemImage: "map").foregroundStyle(.secondary)
                 if library.authorization == .limited {
                     Label("Photo Sort can only see some of your photos. Choose Full Access to sort everything.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     Button("Open System Settings") { openPrivacySettings() }

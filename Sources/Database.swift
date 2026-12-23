@@ -45,6 +45,7 @@ final class Database: @unchecked Sendable {
     CREATE TABLE IF NOT EXISTS face(photo TEXT NOT NULL, rank INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, quality REAL NOT NULL, vector BLOB NOT NULL, person TEXT, PRIMARY KEY(photo, rank));
     CREATE TABLE IF NOT EXISTS faces_seen(photo TEXT PRIMARY KEY, signature TEXT NOT NULL, model TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS person(id TEXT PRIMARY KEY, name TEXT, hidden INTEGER NOT NULL, centers BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS place(id TEXT PRIMARY KEY, latitude REAL NOT NULL, longitude REAL NOT NULL, city TEXT, country TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
     PRAGMA user_version = 2;
     """

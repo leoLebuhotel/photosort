@@ -170,14 +170,15 @@ enum PeopleMatch: String, Hashable { case together, onlyThem, anyOfThem }
 /// Where the photos come from.
 enum Source: Hashable {
     case people([String], PeopleMatch)
+    case place(PlaceChoice)
     case all
     case year(Int)
     case month(Int, Int)
     case album(String)
-    case type(Int)          // smart album subtype (Selfies, Screenshots…)
-    case kept            // what was already kept, to look at it again
-    case suggestion(Reason) // suggested by the analysis, one by one
-    case onThisDay             // taken on a day like today, in past years
+    case type(Int)              // smart album subtype (Selfies, Screenshots…)
+    case kept                   // what was already kept, to look at it again
+    case suggestion(Reason)     // suggested by the analysis, one by one
+    case onThisDay              // taken on a day like today, in past years
 
     var key: String {
         switch self {
@@ -190,6 +191,7 @@ enum Source: Hashable {
         case let .suggestion(r): return "s" + r.rawValue
         case .onThisDay: return "onThisDay"
         case let .people(l, r): return "p" + r.rawValue + l.joined(separator: "+")
+        case let .place(p): return p.key
         }
     }
 }
@@ -243,6 +245,7 @@ enum Destination: Hashable {
     case freeSpace
     case similar
     case people
+    case places
     case review
     case history
 }
