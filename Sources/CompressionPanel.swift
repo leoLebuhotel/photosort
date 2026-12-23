@@ -30,6 +30,7 @@ struct CompressionPanel: View {
     @State private var temporaryFile: URL?
     @State private var style = false               // adjustable Photographic Style, seen in the file
     @State private var cameraMaker: String?           // notes that only the camera maker can read
+    @State private var isFrozen = false            // its picture was chosen among the frames of the motion
 
     private var video: Bool { asset.mediaType == .video }
     private var sizes: FileSizes { library.sizes(asset) }
@@ -51,7 +52,7 @@ struct CompressionPanel: View {
                 if isCustom { detail }
                 if sizes.live > 0 && setting.keptFile == nil { motionToggle }
                 resultRow
-                let p = Compressor.losses(asset, setting, sizes, style: style, cameraMaker: cameraMaker)
+                let p = Compressor.losses(asset, setting, sizes, style: style, cameraMaker: cameraMaker, isFrozen: isFrozen && setting.removesMotion == true)
                 if !p.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         Label("Won't be kept", systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.medium)).foregroundStyle(.orange)
@@ -258,6 +259,7 @@ struct CompressionPanel: View {
             downloadProgress = nil
             if Task.isCancelled { return Compressor.cleanUp(s) }
             sources = s
+            isFrozen = (try? await Compressor.drawsFromMotion(asset)) ?? false
             (before, style, cameraMaker) = await Task.detached(priority: .userInitiated) {
                 (Compressor.thumbnail(s.mainFile), Compressor.extras(s.mainFile).contains("style"), Compressor.makerNotes(s.mainFile))
             }.value

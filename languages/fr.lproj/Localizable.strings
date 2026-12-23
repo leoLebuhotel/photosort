@@ -557,3 +557,5 @@
 "The map background comes from Apple Maps. Your photos and their places stay on this Mac." = "Le fond de carte vient d’Apple Plans. Vos photos et leurs lieux restent sur ce Mac.";
 "Select or deselect everything (⌘A or Ctrl-A)" = "Tout sélectionner ou désélectionner (⌘A ou Ctrl A)";
 "Photo Sort couldn't update its file, probably because the disk is full. Your decisions are safe. Quit, free up some space, then open Photo Sort again: what you decide now won't be saved." = "Photo Sort n’a pas pu mettre à jour son fichier, sans doute parce que le disque est plein. Vos choix sont intacts. Quittez, libérez un peu de place, puis rouvrez Photo Sort : ce que vous choisissez maintenant ne sera pas enregistré.";
+"picture" = "image";
+"video" = "vidéo";

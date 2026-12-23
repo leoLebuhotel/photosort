@@ -492,6 +492,39 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     _ = try Compressor.heic(two, quality: 0.5, maxSide: 0, output: output)
     check((try? Compressor.verify(photo: output, original: two, maxSide: 0)) == nil, "… but refuses if they are missing")
 
+    title("Live Photo with another key photo")
+    // the picture was taken at frame 45; "Make Key Photo" in Photos chose frame 20. What Photos writes was read from its own editing engine.
+    let T = PHAssetResourceType.self, id = "11111111-2222-3333-4444-555555555555"
+    func adjustments(_ l: String, format: String = "com.apple.photo") throws -> URL {
+        let f = D.appendingPathComponent("\(UUID().uuidString).plist"), j = Data(#"{"formatVersion":1,"metadata":{"masterHeight":3024,"masterWidth":4032,"orientation":1},"adjustments":[\#(l)]}"#.utf8)
+        try (["adjustmentFormatIdentifier": format, "adjustmentFormatVersion": "1.4", "adjustmentData": try (j as NSData).compressed(using: .zlib)] as NSDictionary).write(to: f)
+        return f
+    }
+    let keyPhoto = #"{"formatVersion":1,"settings":{"time":{"flags":1,"value":400,"epoch":0,"timescale":600}},"identifier":"LivePhotoKeyFrame","formatIdentifier":"com.apple.photo"}"#
+    let filter = #"{"formatVersion":1,"enabled":true,"settings":{"auto":false},"identifier":"SmartBlackAndWhite","formatIdentifier":"com.apple.photo"}"#
+    let chosen = try adjustments(filter + "," + keyPhoto), filtered = try adjustments(filter), unreadable = D.appendingPathComponent("unreadable.plist")
+    try Data("?".utf8).write(to: unreadable)
+    check(Compressor.drawsFromMotion(chosen) && !Compressor.drawsFromMotion(filtered), "a key photo chosen in the motion is told from a simple filter")
+    check(try Compressor.drawsFromMotion(adjustments(#"{"identifier":"AutoLoop"}"#)) && Compressor.drawsFromMotion(unreadable) && !Compressor.drawsFromMotion(adjustments("", format: "com.example.editor")), "a long exposure counts too, and so does an edit that can't be read; not one made in another app")
+    let original = D.appendingPathComponent("IMG_1.heic"), shown = D.appendingPathComponent("FullSizeRender.heic")
+    TestMedia.still(original, 45, id: id); TestMedia.still(shown, 20, id: id)
+    func number(_ f: URL) -> Int? { Compressor.thumbnail(f).map { TestMedia.recognize($0, among: [0, 19, 20, 21, 44, 45, 46, 89]).n } }
+    func isClose(_ f: URL, to g: URL) -> Bool { let s = Compressor.similarity(Compressor.thumbnail(g)!, Compressor.thumbnail(f)!); print(String(format: "       (measured: %.1f)", s)); return s > 97 }
+    check(number(original) == 45 && number(shown) == 20 && Compressor.similarity(Compressor.thumbnail(shown)!, Compressor.thumbnail(original)!) < 85, "(the two pictures are easy to tell apart)")
+    _ = try Compressor.encodePhoto(shown, q: 70, maxSide: 0, bytes: CompressionJob.bytes(shown), output: output)
+    check(number(output) == 20 && isClose(output, to: shown) && (try? Compressor.verify(photo: output, original: shown, maxSide: 0)) != nil, "compressed: the chosen frame, not the original one")
+    let motion = D.appendingPathComponent("motion.mov"); try await TestMedia.movie(motion, frames: 60, id: id, stillFrame: 20)
+    let kept = try CompressionJob.copyMotion(.init(mainFile: shown, motion: motion, name: "IMG_1.HEIC", bytes: 1), "test", with: output)
+    check(kept.map { FileManager.default.contentsEqual(atPath: $0.path, andPath: motion.path) } == true && Compressor.liveIdentifier(output) == id, "… and its motion stays linked to it, untouched")
+    if let kept { try? FileManager.default.removeItem(at: kept) }
+    // an edit that doesn't need the motion: every file goes back, so it can still be changed
+    let source = [(T.photo, original), (.fullSizePhoto, shown), (.adjustmentData, filtered)].map { Compressor.FilePart(kind: $0.0.rawValue, file: $0.1, name: $0.1.lastPathComponent) }
+    let still = try await CompressionJob.editedParts(source, .still, "test")
+    check(zip(still, source).allSatisfy { $0.kind == $1.kind && FileManager.default.contentsEqual(atPath: $0.file.path, andPath: $1.file.path) } && still.count == 3, "an edited photo made still: original, edited picture and adjustments, to the byte")
+    for p in still { try? FileManager.default.removeItem(at: p.file) }
+    let lighter = try await CompressionJob.editedParts(source, CompressionSetting(quality: 60, maxSide: 0, removesMotion: true), "test")
+    check(number(lighter[0].file) == 45 && number(lighter[1].file) == 20 && isClose(lighter[1].file, to: shown), "… compressed: each picture stays in its place")
+    for p in lighter { try? FileManager.default.removeItem(at: p.file) }
 }
 
 /// Compressing videos.

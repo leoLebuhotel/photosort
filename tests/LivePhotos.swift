@@ -1,0 +1,154 @@
+// Test files made from scratch: videos and Live Photos where each frame shows its own number and its own pattern,
+// so that a measurement says which frame is on screen, not only the eye.
+import AVFoundation
+import CoreText
+import ImageIO
+import VideoToolbox
+
+enum TestMedia {
+    /// Frame number `n`: a big number on a pattern of its own.
+    static func frame(_ n: Int, _ w: Int = 1440, _ h: Int = 1080) -> CGImage {
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        draw(n, c, w, h)
+        return c.makeImage()!
+    }
+
+    static func draw(_ n: Int, _ c: CGContext, _ w: Int, _ h: Int) {
+        var g = SeededGenerator(UInt64(n) &* 6_364_136 &+ 77)
+        let L = Double(w), H = Double(h)
+        c.setFillColor(CGColor(srgbRed: 0.25 + 0.5 * Double(n % 7) / 7, green: 0.35, blue: 0.75 - 0.5 * Double(n % 5) / 5, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        for _ in 0..<70 {
+            c.setFillColor(CGColor(srgbRed: .random(in: 0.1...0.9, using: &g), green: .random(in: 0.1...0.9, using: &g), blue: .random(in: 0.1...0.9, using: &g), alpha: 1))
+            c.fill(CGRect(x: .random(in: 0...0.92, using: &g) * L, y: .random(in: 0...0.9, using: &g) * H, width: .random(in: 0.03...0.12, using: &g) * L, height: .random(in: 0.03...0.12, using: &g) * H))
+        }
+        let text = NSAttributedString(string: "\(n)", attributes: [.init(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica-Bold" as CFString, H * 0.5, nil), .init(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)])
+        c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: L * 0.25, y: H * 0.25, width: L * 0.5, height: H * 0.5))
+        c.textPosition = CGPoint(x: L * (n > 9 ? 0.3 : 0.4), y: H * 0.33)
+        CTLineDraw(CTLineCreateWithAttributedString(text), c)
+    }
+
+    static func item(_ id: AVMetadataIdentifier, _ v: NSObject & NSCopying, _ type: CFString) -> AVMetadataItem {
+        let m = AVMutableMetadataItem(); m.identifier = id; m.value = v; m.dataType = type as String; return m
+    }
+
+    static let stillTimeID = AVMetadataItem.identifier(forKey: "com.apple.quicktime.still-image-time", keySpace: .quickTimeMetadata)!
+    static let lensID = AVMetadataItem.identifier(forKey: "com.apple.quicktime.camera.lens_model", keySpace: .quickTimeMetadata)!
+
+    /// The picture of a Live Photo, or a plain one: 4032 × 3024, with a date, a place and a camera.
+    static func still(_ f: URL, _ n: Int, id: String? = nil, _ w: Int = 4032, _ h: Int = 3024) {
+        let d = CGImageDestinationCreateWithURL(f as CFURL, "public.heic" as CFString, 1, nil)!
+        var p: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95,
+                                  kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2025:05:10 01:58:21", kCGImagePropertyExifOffsetTimeOriginal: "+02:00"],
+                                  kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.85, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 2.35, kCGImagePropertyGPSLongitudeRef: "E"],
+                                  kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Test", kCGImagePropertyTIFFModel: "One"]]
+        if let id { p[kCGImagePropertyMakerAppleDictionary] = ["17": id] }
+        CGImageDestinationAddImage(d, frame(n, w, h), p as CFDictionary)
+        CGImageDestinationFinalize(d)
+    }
+
+    /// A numbered video with sound: frame 0 shows 0, frame 1 shows 1… The sound is a tone that rises every half second.
+    /// `id`, `stillFrame`: the video of a Live Photo, linked to its picture, which was taken at that frame.
+    static func movie(_ f: URL, frames: Int, fps: Int32 = 30, _ w: Int = 1440, _ h: Int = 1080, id: String? = nil, stillFrame: Int? = nil, sound: Bool = true, codec: AVVideoCodecType = .hevc, bitrate: Int = 14_000_000, keyframes: Int = 30) async throws {
+        try? FileManager.default.removeItem(at: f)
+        let e = try AVAssetWriter(outputURL: f, fileType: .mov)
+        let x = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate, AVVideoMaxKeyFrameIntervalKey: keyframes]])
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: x, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        e.metadata = [item(.quickTimeMetadataCreationDate, "2025-05-10T01:58:21+0200" as NSString, kCMMetadataBaseDataType_UTF8), item(.quickTimeMetadataLocationISO6709, "+48.8500+002.3500+035.000/" as NSString, kCMMetadataBaseDataType_UTF8),
+                      item(.quickTimeMetadataMake, "Test" as NSString, kCMMetadataBaseDataType_UTF8), item(.quickTimeMetadataModel, "One" as NSString, kCMMetadataBaseDataType_UTF8)]
+            + (id.map { [item(.quickTimeMetadataContentIdentifier, $0 as NSString, kCMMetadataBaseDataType_UTF8)] } ?? [])
+        x.metadata = [item(lensID, "Test lens" as NSString, kCMMetadataBaseDataType_UTF8)]
+        x.expectsMediaDataInRealTime = false
+        e.add(x)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        let s = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVEncoderBitRateKey: 160_000])
+        s.expectsMediaDataInRealTime = false
+        if sound { e.add(s) }
+        var still: AVAssetWriterInputMetadataAdaptor?
+        if stillFrame != nil {
+            var fd: CMFormatDescription?
+            CMMetadataFormatDescriptionCreateWithMetadataSpecifications(allocator: nil, metadataType: kCMMetadataFormatType_Boxed, metadataSpecifications: [[
+                kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier: stillTimeID.rawValue, kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType: kCMMetadataBaseDataType_SInt8]] as CFArray, formatDescriptionOut: &fd)
+            let y = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: fd)
+            still = AVAssetWriterInputMetadataAdaptor(assetWriterInput: y)
+            e.add(y)
+        }
+        guard e.startWriting() else { throw e.error! }
+        e.startSession(atSourceTime: .zero)
+        if let still, let stillFrame {
+            still.append(AVTimedMetadataGroup(items: [item(stillTimeID, 0 as NSNumber, kCMMetadataBaseDataType_SInt8)], timeRange: CMTimeRange(start: CMTime(value: Int64(stillFrame) * 20, timescale: fps * 20), duration: CMTime(value: 1, timescale: 600))))
+            still.assetWriterInput.markAsFinished()
+        }
+        let length = Double(frames) / Double(fps)
+        var sent = 0, k = 0
+        while k < frames || (sound && Double(sent) / 48000 < length) {
+            var waits = true
+            if k < frames, x.isReadyForMoreMediaData {
+                waits = false
+                var t: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, ad.pixelBufferPool!, &t)
+                CVPixelBufferLockBaseAddress(t!, [])
+                draw(k, CGContext(data: CVPixelBufferGetBaseAddress(t!), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(t!), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!, w, h)
+                CVPixelBufferUnlockBaseAddress(t!, [])
+                ad.append(t!, withPresentationTime: CMTime(value: Int64(k) * 20, timescale: fps * 20))
+                k += 1
+                if k == frames { x.markAsFinished() }
+            }
+            if sound, s.isReadyForMoreMediaData, Double(sent) / 48000 < length {
+                waits = false
+                let n = min(4800, Int(length * 48000) - sent), b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(n, 1)))!
+                b.frameLength = AVAudioFrameCount(max(n, 1))
+                for i in 0..<max(n, 1) { let t = Double(sent + i) / 48000, v = Float(sin(2 * .pi * tone(at: t) * t) * 0.4); b.floatChannelData![0][i] = v; b.floatChannelData![1][i] = v }
+                s.append(sampleBuffer(b, at: CMTime(value: Int64(sent), timescale: 48000)))
+                sent += max(n, 1)
+                if Double(sent) / 48000 >= length { s.markAsFinished() }
+            }
+            if waits { try await Task.sleep(for: .milliseconds(3)) }
+            if e.status == .failed { throw e.error! }
+        }
+        await e.finishWriting()
+        if e.status != .completed { throw e.error! }
+    }
+
+    /// The tone heard at this moment, in hertz: 400, then 600, 800…
+    static func tone(at t: Double) -> Double { 400 + 200 * (t * 2).rounded(.down) }
+
+    private static func sampleBuffer(_ b: AVAudioPCMBuffer, at t: CMTime) -> CMSampleBuffer {
+        var s: CMSampleBuffer?, timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000), presentationTimeStamp: t, decodeTimeStamp: .invalid)
+        CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: b.format.formatDescription, sampleCount: CMItemCount(b.frameLength), sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &s)
+        CMSampleBufferSetDataBufferFromAudioBufferList(s!, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: b.audioBufferList)
+        return s!
+    }
+
+    /// Which numbered frame does this picture show, and how close is it (0 to 100)? The runner-up tells how sure the answer is.
+    static func recognize(_ im: CGImage, among l: [Int]) -> (n: Int, score: Double, next: Double) {
+        let small = resized(im, 720, 540)
+        let r = l.map { ($0, Compressor.similarity(resized(frame($0), 720, 540), small)) }.sorted { $0.1 > $1.1 }
+        return (r[0].0, r[0].1, r.count > 1 ? r[1].1 : 0)
+    }
+
+    static func resized(_ im: CGImage, _ w: Int, _ h: Int) -> CGImage {
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.interpolationQuality = .high
+        c.draw(im, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage()!
+    }
+
+    /// Every frame a video shows from start to end, by its number.
+    static func numbers(_ f: URL, among l: [Int]) async throws -> [Int] {
+        let a = AVURLAsset(url: f), t = try await a.loadTracks(withMediaType: .video).first!, r = try AVAssetReader(asset: a)
+        let o = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        r.add(o); r.startReading()
+        var images: [CGImage] = []
+        while let b = o.copyNextSampleBuffer() {
+            guard let p = CMSampleBufferGetImageBuffer(b) else { continue }
+            var im: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(p, options: nil, imageOut: &im)
+            if let im { images.append(resized(im, 360, 270)) }
+        }
+        let refs = l.map { ($0, resized(frame($0), 360, 270)) }, found = UnsafeMutablePointer<Int>.allocate(capacity: images.count)
+        defer { found.deallocate() }
+        nonisolated(unsafe) let output = found
+        DispatchQueue.concurrentPerform(iterations: images.count) { k in output[k] = refs.map { ($0.0, Compressor.similarity($0.1, images[k])) }.max { $0.1 < $1.1 }!.0 }
+        return (0..<images.count).map { found[$0] }
+    }
+}

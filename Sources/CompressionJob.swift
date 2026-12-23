@@ -18,6 +18,8 @@ struct PreparedItem: Identifiable, Codable {
     let setting: CompressionSetting
     /// Edited photo whose edit is kept: its other files (edited picture, adjustments…). `file` is then the original.
     var editParts: [Compressor.FilePart]? = nil
+    /// The edit took its picture from the motion that is removed (another key photo): that picture stays, but it can't be changed anymore.
+    var isFrozen: Bool? = nil
     var files: [URL] { [file] + (motion.map { [$0] } ?? []) + (editParts ?? []).map(\.file) }
 }
 
@@ -152,6 +154,7 @@ final class CompressionJob {
         // room to download the original and write the result, with 3 GB left for the Mac
         guard availableSpace() > 3_000_000_000 + 2 * sizes.total else { throw CompressionError.message(String(localized: "Not enough free space on this Mac.")) }
         if a.mediaSubtypes.contains(.videoCinematic) && !r.isUntouched { throw CompressionError.message(String(localized: "Cinematic video: its focus could no longer be changed, so it was left untouched.")) }
+        var isFrozen: Bool?
         func finishedItem(_ f: URL, _ motion: URL?, _ name: String) throws -> PreparedItem {
             let after = bytes(f) + (motion.map(bytes) ?? 0)
             guard after > 0, after < sizes.total - sizes.total / 20 else {
@@ -160,14 +163,16 @@ final class CompressionJob {
                 throw CompressionError.message(String(localized: "Already small: it would barely shrink."))
             }
             onProgress(1)
-            return PreparedItem(id: a.localIdentifier, file: f, motion: motion, name: name, video: a.mediaType == .video, before: sizes.total, after: after, signature: sizes.signature, setting: r)
+            return PreparedItem(id: a.localIdentifier, file: f, motion: motion, name: name, video: a.mediaType == .video, before: sizes.total, after: after, signature: sizes.signature, setting: r, isFrozen: isFrozen)
         }
         // RAW + JPEG: just one of the two files, copied as is
         if let g = r.keptFile {
             let (f, keptName) = try await Compressor.extractKept(a, g) { onProgress($0 * 0.95) }
             return try finishedItem(f, nil, keptName)
         }
-        if Compressor.keepsEdit(a, r) { return try await prepareEdited(a, r, sizes, name: name, onProgress: onProgress, isStopped: isStopped) }
+        // without its motion, a picture chosen among its frames would go back to the original one: it becomes the photo itself
+        if r.removesMotion == true, Compressor.keepsEdit(a, r), try await Compressor.drawsFromMotion(a) { isFrozen = true }
+        if isFrozen == nil, Compressor.keepsEdit(a, r) { return try await prepareEdited(a, r, sizes, name: name, onProgress: onProgress, isStopped: isStopped) }
         let s = try await Compressor.download(a) { onProgress($0 * 0.3) }
         defer { Compressor.cleanUp(s) }
         if isStopped() { throw CancellationError() }
@@ -200,12 +205,24 @@ final class CompressionJob {
     }
 
     /// Edited photo whose edit can still be changed: the original, the edited picture and the adjustments go back together.
-    /// Without compression every file is copied as is; only the motion is missing, if it is being removed.
     nonisolated private static func prepareEdited(_ a: PHAsset, _ r: CompressionSetting, _ sizes: FileSizes, name: String,
                                                      onProgress: @escaping @Sendable (Double) -> Void, isStopped: @escaping @Sendable () -> Bool) async throws -> PreparedItem {
-        let uuid = String(a.localIdentifier.prefix(36)), photo = PHAssetResourceType.photo.rawValue, editedPhoto = PHAssetResourceType.fullSizePhoto.rawValue
         let source = try await Compressor.downloadEdited(a, removesMotion: r.removesMotion == true) { onProgress($0 * 0.4) }
         defer { if let f = source.first?.file { try? FileManager.default.removeItem(at: f.deletingLastPathComponent()) } }
+        var l = try await editedParts(source, r, String(a.localIdentifier.prefix(36)), isStopped: isStopped)
+        let after = l.reduce(Int64(0)) { $0 + bytes($1.file) }
+        guard let i = l.firstIndex(where: { $0.kind == PHAssetResourceType.photo.rawValue }), after > 0, after < sizes.total - sizes.total / 20 else {
+            for p in l { try? FileManager.default.removeItem(at: p.file) }
+            throw CompressionError.message(String(localized: "Already small: it would barely shrink."))
+        }
+        onProgress(1)
+        let mainFile = l.remove(at: i)
+        return PreparedItem(id: a.localIdentifier, file: mainFile.file, motion: nil, name: mainFile.name, video: false, before: sizes.total, after: after, signature: sizes.signature, setting: r, editParts: l)
+    }
+
+    /// The files of the new item, from those of the original. Without compression every file is copied as is; only the motion is missing, if it is being removed.
+    nonisolated static func editedParts(_ source: [Compressor.FilePart], _ r: CompressionSetting, _ uuid: String, isStopped: @escaping @Sendable () -> Bool = { false }) async throws -> [Compressor.FilePart] {
+        let photo = PHAssetResourceType.photo.rawValue, editedPhoto = PHAssetResourceType.fullSizePhoto.rawValue
         var l: [Compressor.FilePart] = []
         do {
             for p in source {
@@ -227,18 +244,14 @@ final class CompressionJob {
                 try FileManager.default.copyItem(at: p.file, to: q.file)
                 l.append(q)
             }
-            let after = l.reduce(Int64(0)) { $0 + bytes($1.file) }
-            guard let i = l.firstIndex(where: { $0.kind == photo }), after > 0, after < sizes.total - sizes.total / 20 else { throw CompressionError.message(String(localized: "Already small: it would barely shrink.")) }
-            onProgress(1)
-            let mainFile = l.remove(at: i)
-            return PreparedItem(id: a.localIdentifier, file: mainFile.file, motion: nil, name: mainFile.name, video: false, before: sizes.total, after: after, signature: sizes.signature, setting: r, editParts: l)
+            return l
         } catch {
             for p in l { try? FileManager.default.removeItem(at: p.file) }
             throw error
         }
     }
 
-    nonisolated private static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL) throws -> URL? {
+    nonisolated static func copyMotion(_ s: Compressor.Sources, _ uuid: String, with photo: URL) throws -> URL? {
         guard let v = s.motion else { return nil }
         guard let i = Compressor.liveIdentifier(s.mainFile), i == Compressor.liveIdentifier(photo) else {
             throw CompressionError.message(String(localized: "The Live Photo's motion couldn't be kept, so it was left untouched."))
@@ -325,11 +338,14 @@ extension Library {
             PHAsset.fetchAssets(withLocalIdentifiers: Array(newIDs.values), options: nil).enumerateObjects { a, _, _ in newAssets[a.localIdentifier] = a }
             let n = newAssets
             let readBackByID = await Task.detached { n.mapValues { (PhotosMetadata.text($0), Set(PHAssetResource.assetResources(for: $0).map(\.type.rawValue))) } }.value
+            var different: Set<String> = []           // Photos shows something else than the file that was checked
+            for p in readyItems { if let x = newIDs[p.id].flatMap({ n[$0] }), await !Self.shows(p, x) { different.insert(p.id) } }
             missingByID = [:]
             for (k, (p, a)) in zip(readyItems, originals).enumerated() {
                 let m: [String]
                 if let id = newIDs[p.id], let x = newAssets[id] {
                     m = Self.missingParts(p, a, x, favorite: favorites[a.localIdentifier] ?? a.isFavorite, albums: albums.values.filter { $0.1.contains(p.id) }.count, text: text[k], readBack: readBackByID[id]?.0, files: readBackByID[id]?.1 ?? [])
+                        + (different.contains(p.id) ? [p.video ? String(localized: "video") : String(localized: "picture")] : [])
                 } else { m = [String(localized: "the new version")] }
                 if !m.isEmpty { missingByID[p.id] = m }
             }
@@ -365,6 +381,17 @@ extension Library {
         }
         await reloadNow()
         return r
+    }
+
+    /// Is the picture shown by the new item `n` exactly the one that was prepared and checked? The file is read back from Photos; for a video, its size is enough.
+    nonisolated static func shows(_ p: PreparedItem, _ n: PHAsset) async -> Bool {
+        let l = PHAssetResource.assetResources(for: n), expected = p.editParts?.first { $0.kind == PHAssetResourceType.fullSizePhoto.rawValue }?.file ?? p.file
+        guard let r = Compressor.shownFile(video: p.video).lazy.compactMap({ t in l.first { $0.type == t } }).first else { return false }
+        if p.video { return PhotosMetadata.bytes(r) == CompressionJob.bytes(expected) }
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: f) }
+        guard (try? await Compressor.write(r, f) { _ in }) != nil else { return false }
+        return FileManager.default.contentsEqual(atPath: f.path, andPath: expected.path)
     }
 
     /// What didn't follow from the original `a` to its new version `n`.

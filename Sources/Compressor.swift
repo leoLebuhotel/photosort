@@ -100,6 +100,26 @@ enum Compressor {
         return r.isUntouched ? r.removesMotion == true : a.mediaSubtypes.contains(.photoDepthEffect)
     }
 
+    /// Is the picture of this edit taken from the motion: another key photo, a long exposure? Photos keeps the original still, and a time in the
+    /// video. Without the video, it would draw the edit again from the original still: not the picture the person chose.
+    /// An edit made in Photos that can't be read counts too. One made in another app never does: Photos keeps its picture as it is.
+    static func drawsFromMotion(_ adjustments: URL) -> Bool {
+        guard let p = NSDictionary(contentsOf: adjustments), let format = p["adjustmentFormatIdentifier"] as? String else { return true }
+        guard format == "com.apple.photo" else { return false }
+        guard let d = p["adjustmentData"] as? NSData, let j = try? JSONSerialization.jsonObject(with: d.decompressed(using: .zlib) as Data) as? [String: Any],
+              let l = j["adjustments"] as? [[String: Any]] else { return true }
+        return l.contains { ["LivePhotoKeyFrame", "AutoLoop"].contains($0["identifier"] as? String) }
+    }
+
+    /// The same, for an item in Photos. Only its adjustments are downloaded: a few hundred bytes.
+    static func drawsFromMotion(_ a: PHAsset) async throws -> Bool {
+        guard !(a is DemoAsset), a.hasAdjustments, a.mediaSubtypes.contains(.photoLive), let r = PHAssetResource.assetResources(for: a).first(where: { $0.type == .adjustmentData }) else { return false }
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoSort-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: f) }
+        try await write(r, f) { _ in }
+        return drawsFromMotion(f)
+    }
+
     /// Videos: four settings, from the best picture to the lightest. Side 0: the original size.
     static let videoPresets = [CompressionSetting(quality: 70, maxSide: 0), CompressionSetting(quality: 70, maxSide: 1920), CompressionSetting(quality: 60, maxSide: 0), CompressionSetting(quality: 60, maxSide: 1920)]
 
@@ -120,13 +140,13 @@ enum Compressor {
     }
 
     /// What won't follow, said before confirming.
-    /// `style`, `cameraMaker`: read from the file, once downloaded.
-    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, cameraMaker: String? = nil) -> [String] {
+    /// `style`, `cameraMaker`, `isFrozen` (an edit that can't be changed without the motion): read from the file, once downloaded.
+    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, cameraMaker: String? = nil, isFrozen: Bool = false) -> [String] {
         var l: [String] = []
         if let g = r.keptFile {
             l.append(g == .jpeg ? String(localized: "The RAW file (\(Format.size(f.raw)))") : String(localized: "The JPEG file (\(Format.size(f.jpeg)))"))
         } else if f.raw > 0 { l.append(String(localized: "The RAW file (\(Format.size(f.raw)))")) }
-        if f.hiddenOriginal > 0 && !keepsEdit(a, r) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
+        if f.hiddenOriginal > 0 && (!keepsEdit(a, r) || isFrozen) { l.append(String(localized: "The version before editing, so the edit can't be undone")) }
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
         if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
@@ -191,11 +211,14 @@ enum Compressor {
         var bytes: Int64
     }
 
+    /// The file Photos shows: the edited one if there is one, otherwise the original.
+    static func shownFile(video: Bool) -> [PHAssetResourceType] { video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo] }
+
     static func download(_ a: PHAsset, onProgress: @escaping @Sendable (Double) -> Void) async throws -> Sources {
         let res = PHAssetResource.assetResources(for: a)
         func firstResource(_ t: [PHAssetResourceType]) -> PHAssetResource? { t.lazy.compactMap { t in res.first { $0.type == t } }.first }
         let video = a.mediaType == .video
-        guard let p = firstResource(video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]) else { throw CompressionError.message(String(localized: "The original file wasn't found.")) }
+        guard let p = firstResource(shownFile(video: video)) else { throw CompressionError.message(String(localized: "The original file wasn't found.")) }
         // an edit that Photos didn't save as a file (the speed of a slo-mo, for instance): it would be lost
         if a.hasAdjustments && p.type != (video ? .fullSizeVideo : .fullSizePhoto) { throw CompressionError.message(String(localized: "Its edits couldn't be kept, so it was left untouched.")) }
         let originalName = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? p.originalFilename
@@ -214,7 +237,7 @@ enum Compressor {
         return Sources(mainFile: f, motion: fa, name: originalName, bytes: bytes)
     }
 
-    private static func write(_ r: PHAssetResource, _ f: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+    static func write(_ r: PHAssetResource, _ f: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws {
         let o = PHAssetResourceRequestOptions()
         o.isNetworkAccessAllowed = true
         o.progressHandler = { onProgress($0) }

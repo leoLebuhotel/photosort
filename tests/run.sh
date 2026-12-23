@@ -8,7 +8,7 @@ D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 sed 's/^@main$//' Sources/PhotoSortApp.swift > "$D/App.swift"
 swiftc -O -wmo -num-threads 8 -enforce-exclusivity=checked -swift-version 5 -suppress-warnings -Xcc -DACCELERATE_NEW_LAPACK -Xcc -DACCELERATE_LAPACK_ILP64 -target $(uname -m)-apple-macos14.0 \
-  "$D/App.swift" ${(f)"$(ls Sources/*.swift | grep -v PhotoSortApp)"} tests/main.swift -o "$D/tests"
+  "$D/App.swift" ${(f)"$(ls Sources/*.swift | grep -v PhotoSortApp)"} tests/LivePhotos.swift tests/main.swift -o "$D/tests"
 
 PARTS=(${@:-choices photos videos})
 [[ $# -eq 0 ]] && PARTS=(choices photos videos)
