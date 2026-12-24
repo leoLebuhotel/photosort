@@ -582,6 +582,11 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     _ = try Compressor.heic(two, quality: 0.5, maxSide: 0, output: output)
     check((try? Compressor.verify(photo: output, original: two, maxSide: 0)) == nil, "… but refuses if they are missing")
 
+    title("What was typed in Photos")
+    let typed = PhotoText(title: "Garden", description: "In spring", keywords: ["trip"])
+    check(typed.isKept(in: PhotoText(title: "Garden", description: "In spring", keywords: ["flowers", "trip"])) && PhotoText().isKept(in: nil), "title, caption and keywords all there: accepted")
+    check(!typed.isKept(in: nil) && !typed.isKept(in: PhotoText(description: "In spring", keywords: ["trip"])) && !typed.isKept(in: PhotoText(title: "Garden", keywords: ["trip"])) && !typed.isKept(in: PhotoText(title: "Garden", description: "In spring")), "one of them missing, or impossible to read back: the original stays")
+
     title("Notes of the camera maker")
     // a block like Ricoh's: its notes point to a place counted from the start of the block, not from their own
     func le(_ x: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8((x >> (8 * $0)) & 255) } }

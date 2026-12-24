@@ -346,10 +346,12 @@ extension Library {
             for p in readyItems { r.saved += p.before - p.after; decide(p.id, Decision(choice: .keep)) }
             return r
         }
-        var albums: [String: (PHAssetCollection, [String])] = [:]
+        var albums: [String: (PHAssetCollection, [String])] = [:], albumsOf: [String: Set<String>] = [:]
         for a in originals {
             PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in
-                if c.canPerform(.addContent) && c.assetCollectionSubtype != .albumCloudShared { albums[c.localIdentifier, default: (c, [])].1.append(a.localIdentifier) }
+                guard c.assetCollectionSubtype != .albumCloudShared else { return }       // a shared album has its own copy
+                albumsOf[a.localIdentifier, default: []].insert(c.localIdentifier)
+                if c.canPerform(.addContent) { albums[c.localIdentifier, default: (c, [])].1.append(a.localIdentifier) }
             }
         }
         let text = await Task.detached { originals.map { PhotosMetadata.text($0) } }.value
@@ -393,7 +395,7 @@ extension Library {
             for (k, (p, a)) in zip(readyItems, originals).enumerated() {
                 let m: [String]
                 if let id = newIDs[p.id], let x = newAssets[id] {
-                    m = Self.missingParts(p, a, x, favorite: favorites[a.localIdentifier] ?? a.isFavorite, albums: albums.values.filter { $0.1.contains(p.id) }.count, text: text[k], readBack: readBackByID[id]?.0, files: readBackByID[id]?.1 ?? [])
+                    m = Self.missingParts(p, a, x, favorite: favorites[a.localIdentifier] ?? a.isFavorite, albums: albumsOf[p.id] ?? [], text: text[k], readBack: readBackByID[id]?.0, files: readBackByID[id]?.1 ?? [])
                         + (different.contains(p.id) ? [p.video ? String(localized: "video") : String(localized: "picture")] : [])
                 } else { m = [String(localized: "the new version")] }
                 if !m.isEmpty { missingByID[p.id] = m }
@@ -456,18 +458,19 @@ extension Library {
     }
 
     /// What didn't follow from the original `a` to its new version `n`.
-    private static func missingParts(_ p: PreparedItem, _ a: PHAsset, _ n: PHAsset, favorite: Bool, albums: Int, text: PhotoText?, readBack: PhotoText?, files: Set<Int>) -> [String] {
+    private static func missingParts(_ p: PreparedItem, _ a: PHAsset, _ n: PHAsset, favorite: Bool, albums: Set<String>, text: PhotoText?, readBack: PhotoText?, files: Set<Int>) -> [String] {
         var s: [String] = []
         if let d = a.creationDate, abs(d.timeIntervalSince(n.creationDate ?? .distantPast)) > 1 { s.append(String(localized: "date")) }
         if let l = a.location, l.distance(from: n.location ?? .init(latitude: 0, longitude: 0)) > 5 { s.append(String(localized: "location")) }
         if favorite != n.isFavorite { s.append(String(localized: "favorite")) }
-        var albumCount = 0
-        PHAssetCollection.fetchAssetCollectionsContaining(n, with: .album, options: nil).enumerateObjects { c, _, _ in if c.assetCollectionSubtype != .albumCloudShared { albumCount += 1 } }
-        if albumCount < albums { s.append(String(localized: "albums")) }
+        var newAlbums: Set<String> = []
+        PHAssetCollection.fetchAssetCollectionsContaining(n, with: .album, options: nil).enumerateObjects { c, _, _ in newAlbums.insert(c.localIdentifier) }
+        if !albums.isSubset(of: newAlbums) { s.append(String(localized: "albums")) }
         if p.motion != nil || (p.editParts ?? []).contains(where: { $0.kind == PHAssetResourceType.pairedVideo.rawValue }), !n.mediaSubtypes.contains(.photoLive) { s.append(String(localized: "Live Photo motion")) }
         if a.mediaSubtypes.contains(.photoDepthEffect), p.setting.keyTime == nil, !n.mediaSubtypes.contains(.photoDepthEffect) { s.append(String(localized: "Portrait")) }
         if let r = p.editParts, !n.hasAdjustments || !Set(r.map(\.kind)).isSubset(of: files) { s.append(String(localized: "edits")) }
-        if let t = text, !t.isEmpty, let u = readBack, t.description != u.description || !Set(t.keywords).isSubset(of: u.keywords) { s.append(String(localized: "caption or keywords")) }
+        // before macOS 27 captions and keywords can't be copied: the person was told before confirming. A title that didn't follow is always refused.
+        if let t = text, !t.isKept(in: readBack) { s.append(String(localized: "title, caption or keywords")) }
         return s
     }
 }
