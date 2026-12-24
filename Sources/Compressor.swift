@@ -157,9 +157,9 @@ enum Compressor {
     }
 
     /// What won't follow, said before confirming.
-    /// `style`, `cameraMaker`, `isFrozen` (an edit that can't be changed without the motion): read from the file, once downloaded.
+    /// `style`, `isFrozen` (an edit that can't be changed without the motion): read from the file, once downloaded.
     /// `newSize`: of another key photo, once it is ready.
-    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, cameraMaker: String? = nil, isFrozen: Bool = false, newSize: String? = nil) -> [String] {
+    static func losses(_ a: PHAsset, _ r: CompressionSetting, _ f: FileSizes, style: Bool = false, isFrozen: Bool = false, newSize: String? = nil) -> [String] {
         var l: [String] = []
         if r.keyTime != nil {
             let size = Format.pixels(a.pixelWidth, a.pixelHeight)
@@ -173,7 +173,6 @@ enum Compressor {
         if (r.removesMotion == true || r.keptFile != nil) && f.live > 0 { l.append(String(localized: "The Live Photo's motion and sound")) }
         if let t = r.trim { l.append(String(localized: "What you cut: \(Format.seconds(a.duration - t.duration, of: a.duration)) of \(Format.seconds(a.duration, of: a.duration))")) }
         if !r.isUntouched && (style || r.dropsStyle == true) && !keepsEdit(a, r) { l.append(String(localized: "The Photographic Style, which stays as it looks now but can't be changed later")) }
-        if !r.isUntouched, let cameraMaker { l.append(String(localized: "Technical notes only the camera maker can read (\(cameraMaker))")) }
         if !PhotosMetadata.canWriteText { l.append(String(localized: "Captions and keywords typed in Photos")) }
         return l
     }
@@ -247,6 +246,8 @@ enum Compressor {
         var motion: URL?
         var name: String
         var bytes: Int64
+        /// Edited photo: its original, if only that one still has the camera maker's notes.
+        var camera: URL? = nil
     }
 
     /// The file Photos shows: the edited one if there is one, otherwise the original.
@@ -271,8 +272,15 @@ enum Compressor {
             fa = d.appendingPathComponent("motion.mov")
             try await write(motion, fa!) { onProgress(0.85 + $0 * 0.15) }
         }
+        // the edited picture is written by Photos, which drops the notes of the other makers: they are in the original
+        var camera: URL?
+        if !video, p.type == .fullSizePhoto, ExifBlock.read(f)?.maker != "Apple", !ExifBlock.hasNotes(f), let r = firstResource([.photo]) {
+            let g = d.appendingPathComponent("original.\((r.originalFilename as NSString).pathExtension)")
+            try await write(r, g) { _ in }
+            if ExifBlock.hasNotes(g) { camera = g }
+        }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int64) ?? 0
-        return Sources(mainFile: f, motion: fa, name: originalName, bytes: bytes)
+        return Sources(mainFile: f, motion: fa, name: originalName, bytes: bytes, camera: camera)
     }
 
     /// The motion of a Live Photo as Photos plays it, in a temporary file.
@@ -360,17 +368,6 @@ enum Compressor {
         return images.contains { i in (i[kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []).contains { ($0[kCGImagePropertyAuxiliaryDataType] as? String ?? "").contains("photo:metadata:styles") } }
     }
 
-    /// Brand of the camera, if the file holds notes that only its maker can read (never Apple: theirs follow).
-    static func makerNotes(_ f: URL) -> String? {
-        guard let s = CGImageSourceCreateWithURL(f as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, CGImageSourceGetPrimaryImageIndex(s), nil) as? [CFString: Any],
-              let m = (p[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFMake] as? String, m != "Apple", !m.isEmpty,
-              let d = try? Data(contentsOf: f, options: .mappedIfSafe), (CGImageSourceGetType(s) as String?) != nil else { return nil }
-        // the MakerNote tag (0x927C, type 7), in either byte order
-        let start = d.prefix(200_000)
-        guard start.range(of: Data([0x92, 0x7C, 0x00, 0x07])) != nil || start.range(of: Data([0x7C, 0x92, 0x07, 0x00])) != nil else { return nil }
-        return m.trimmingCharacters(in: .whitespaces)
-    }
-
     // MARK: - Metadata
 
     /// Date, place, camera, settings, caption, keywords, people…: everything ImageIO reads from the file.
@@ -417,7 +414,7 @@ enum Compressor {
 
     /// Reads the result back: same shape, everything the original had, and a picture that opens.
     /// `accepted`: what the person has seen and agreed to lose.
-    static func verify(photo f: URL, original: URL, maxSide: Int, accepted: Set<String> = []) throws {
+    static func verify(photo f: URL, original: URL, camera: URL? = nil, maxSide: Int, accepted: Set<String> = []) throws {
         guard let a = dimensions(original), let b = dimensions(f), thumbnail(f, 512) != nil else { throw CompressionError.message(String(localized: "The result can't be read.")) }
         let e = maxSide > 0 ? min(1, Double(maxSide) / Double(max(a.0, a.1))) : 1
         guard abs(Double(a.0) * e - Double(b.0)) <= 2, abs(Double(a.1) * e - Double(b.1)) <= 2 else { throw CompressionError.message(String(localized: "The result doesn't have the right size.")) }
@@ -425,6 +422,7 @@ enum Compressor {
         if lost.contains("style") { throw CompressionError.message(String(localized: "Its Photographic Style could no longer be changed, so it was left untouched. To accept that, choose Compress again.")) }
         guard lost.isEmpty else { throw CompressionError.message(String(localized: "Something would be lost (\(lost.sorted().joined(separator: ", "))), so it was left untouched.")) }
         let lostInfo = lostInformation(f, original).filter(isEssential) + changedFields(imageMetadata(original), imageMetadata(f))
+        guard keepsCameraNotes(f, camera ?? original) else { throw notesError }
         guard lostInfo.isEmpty else { throw CompressionError.message(String(localized: "Some information would be lost (\(lostInfo.prefix(4).joined(separator: ", "))), so it was left untouched.")) }
     }
 
@@ -497,11 +495,13 @@ enum Compressor {
     }
 
     /// Encodes the photo; returns its size.
-    static func encodePhoto(_ src: URL, q: Int, maxSide: Int, bytes: Int64, output: URL, exif: [CFString: Any] = [:]) throws -> Int64 {
+    static func encodePhoto(_ src: URL, q: Int, maxSide: Int, bytes: Int64, output: URL, exif: [CFString: Any] = [:], camera: URL? = nil) throws -> Int64 {
         let h = try ceiling(src, maxSide: maxSide, bytes: bytes), low = heicQuality(0)
         let quality = h >= heicQuality(100) ? heicQuality(q) : low + (max(h, low) - low) * Double(q) / 100
         try heic(src, quality: quality, maxSide: maxSide, output: output, exif: exif)
         try restoreMetadata(output, with: src)
+        try restoreCameraNotes(output, from: src)              // last: nothing may write the file again after this
+        if let camera { try restoreCameraNotes(output, from: camera, onlyNotes: true) }
         return CompressionJob.bytes(output)
     }
 
@@ -851,7 +851,10 @@ enum Compressor {
         if excerpt == nil {
             // the encoder writes the time of the compression; some software only reads that date
             let takenAt = try await meta.first { $0.identifier == .quickTimeMetadataCreationDate }?.load(.dateValue)
-            if let s = takenAt.map({ UInt64(max(0, $0.timeIntervalSince1970 + MovieDates.since1904)) }) ?? MovieDates.read(src) { try MovieDates.write(s, in: output) }
+            if let s = takenAt.map({ UInt64(max(0, $0.timeIntervalSince1970 + MovieDates.since1904)) }) ?? MovieDates.read(src) {
+                try MovieDates.write(s, in: output)
+                guard let l = MovieDates.all(output), !l.isEmpty, l.allSatisfy({ $0 == s }) else { throw CompressionError.message(String(localized: "Its internal date couldn't be kept, so it was left untouched.")) }
+            }
         }
         if excerpt == nil { try await verify(video: output, original: asset, images: images.value, sound: audioInput != nil, cut: cut, isStopped: isStopped) }
     }
@@ -963,6 +966,12 @@ enum MovieDates {
     static func read(_ f: URL) -> UInt64? {
         guard let h = try? FileHandle(forReadingFrom: f), let (_, d) = try? moov(h), let c = dateFields(d).first else { return nil }
         return readInt(d, c.offset, c.bytes)
+    }
+
+    /// The dates of the movie and of each of its tracks.
+    static func all(_ f: URL) -> [UInt64]? {
+        guard let h = try? FileHandle(forReadingFrom: f), let (_, d) = try? moov(h) else { return nil }
+        return dateFields(d).map { readInt(d, $0.offset, $0.bytes) }
     }
 
     static func write(_ s: UInt64, in f: URL) throws {

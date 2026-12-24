@@ -45,6 +45,9 @@ extension Compressor {
         // what the person wrote; not the faces noted in the file, nor its settings: they were for the original picture
         try restoreMetadata(output, with: original) { path in ["dc:", "photoshop:", "Iptc4xmp", "xmpRights:", "xmp:Rating", "lr:"].contains { path.hasPrefix($0) } }
 
+        try restoreCameraNotes(output, from: original, onlyNotes: true)
+        guard keepsCameraNotes(output, original) else { throw notesError }
+
         guard let r = thumbnail(output), r.width == image.width, r.height == image.height, similarity(image, r) > 90 else { throw CompressionError.message(String(localized: "The result can't be read.")) }
         let lost = changedFields(imageMetadata(original), imageMetadata(output)).filter { $0 != "TIFF.Orientation" }
         guard lost.isEmpty else { throw CompressionError.message(String(localized: "Some information would be lost (\(lost.prefix(4).joined(separator: ", "))), so it was left untouched.")) }

@@ -21,6 +21,8 @@ struct PreparedItem: Identifiable, Codable {
     var editParts: [Compressor.FilePart]? = nil
     /// The edit took its picture from the motion that is removed (another key photo): that picture stays, but it can't be changed anymore.
     var isFrozen: Bool? = nil
+    /// Were the camera maker's notes checked? Not by version 3.3 and earlier.
+    var notesChecked: Bool? = nil
     /// What the new item must hold in Photos: kind of file (PHAssetResourceType) and size.
     var partSizes: [Int: Int64] {
         var l = [(video ? PHAssetResourceType.video : .photo).rawValue: CompressionJob.bytes(file)]
@@ -56,6 +58,9 @@ final class CompressionJob {
         if database == nil {
             database = library.database
             readyItems = (Storage.fromJSON([PreparedItem].self, library.database.meta("readyItems")) ?? []).filter { $0.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) } }
+            // prepared by an earlier version, maybe without the camera maker's notes: to do again, before anything is replaced
+            readyItems.removeAll(where: Self.lacksNotes)
+            save()
             cleanUp()
         }
         guard status != .replacing else { return }
@@ -70,6 +75,11 @@ final class CompressionJob {
 
     nonisolated static func isStillValid(_ p: PreparedItem, present: Bool, decision: Decision?, signature: String?) -> Bool {
         present && decision?.choice == .compress && decision?.setting ?? CompressionSetting(quality: 60, maxSide: 0) == p.setting && (signature == nil || signature == p.signature)
+    }
+
+    nonisolated static func lacksNotes(_ p: PreparedItem) -> Bool {
+        guard !p.video, p.notesChecked != true, !p.setting.isUntouched else { return false }
+        return p.setting.keptFile == nil && p.files.contains { $0.pathExtension.lowercased() == "heic" && Compressor.mayLackCameraNotes($0) }
     }
 
     /// Files left behind by a crash.
@@ -176,7 +186,7 @@ final class CompressionJob {
                 throw CompressionError.message(String(localized: "Already small: it would barely shrink."))
             }
             onProgress(1)
-            return PreparedItem(id: a.localIdentifier, file: f, motion: motion, name: name, video: a.mediaType == .video, before: sizes.total, after: after, signature: sizes.signature, setting: r, isFrozen: isFrozen)
+            return PreparedItem(id: a.localIdentifier, file: f, motion: motion, name: name, video: a.mediaType == .video, before: sizes.total, after: after, signature: sizes.signature, setting: r, isFrozen: isFrozen, notesChecked: true)
         }
         // RAW + JPEG: just one of the two files, copied as is
         if let g = r.keptFile {
@@ -208,6 +218,10 @@ final class CompressionJob {
             try? FileManager.default.removeItem(at: f)
             try FileManager.default.copyItem(at: s.mainFile, to: f)
             do {
+                if let c = s.camera {
+                    try Compressor.restoreCameraNotes(f, from: c, onlyNotes: true)
+                    guard Compressor.keepsCameraNotes(f, c) else { throw Compressor.notesError }
+                }
                 if a.mediaType == .image { try Compressor.makeDistinct(f) }
                 let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f)
                 return try finishedItem(f, motion, baseName + "." + ext.uppercased())
@@ -216,9 +230,9 @@ final class CompressionJob {
         let f = Compressor.folder.appendingPathComponent("\(uuid).heic")
         do {
             _ = try await Task.detached(priority: .utility) {
-                try Compressor.encodePhoto(s.mainFile, q: r.quality, maxSide: r.maxSide, bytes: s.bytes, output: f, exif: Compressor.missingExif(s.mainFile, date: a.creationDate, isScreenshot: a.mediaSubtypes.contains(.photoScreenshot)))
+                try Compressor.encodePhoto(s.mainFile, q: r.quality, maxSide: r.maxSide, bytes: s.bytes, output: f, exif: Compressor.missingExif(s.mainFile, date: a.creationDate, isScreenshot: a.mediaSubtypes.contains(.photoScreenshot)), camera: s.camera)
             }.value
-            try Compressor.verify(photo: f, original: s.mainFile, maxSide: r.maxSide, accepted: r.dropsStyle == true ? ["style"] : [])
+            try Compressor.verify(photo: f, original: s.mainFile, camera: s.camera, maxSide: r.maxSide, accepted: r.dropsStyle == true ? ["style"] : [])
             onProgress(0.9)
             let motion = r.removesMotion == true ? nil : try await copyMotion(s, uuid, with: f)
             return try finishedItem(f, motion, baseName + ".HEIC")
@@ -238,7 +252,7 @@ final class CompressionJob {
         }
         onProgress(1)
         let mainFile = l.remove(at: i)
-        return PreparedItem(id: a.localIdentifier, file: mainFile.file, motion: nil, name: mainFile.name, video: false, before: sizes.total, after: after, signature: sizes.signature, setting: r, editParts: l)
+        return PreparedItem(id: a.localIdentifier, file: mainFile.file, motion: nil, name: mainFile.name, video: false, before: sizes.total, after: after, signature: sizes.signature, setting: r, editParts: l, notesChecked: true)
     }
 
     /// The files of the new item, from those of the original. Without compression every picture is copied as is; only the motion is missing, if it is being removed.

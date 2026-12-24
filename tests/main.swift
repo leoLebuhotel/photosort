@@ -582,6 +582,54 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     _ = try Compressor.heic(two, quality: 0.5, maxSide: 0, output: output)
     check((try? Compressor.verify(photo: output, original: two, maxSide: 0)) == nil, "… but refuses if they are missing")
 
+    title("Notes of the camera maker")
+    // a block like Ricoh's: its notes point to a place counted from the start of the block, not from their own
+    func le(_ x: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8((x >> (8 * $0)) & 255) } }
+    let maker = [UInt8]("RICOH\0II".utf8) + le(150, 4) + (0..<180).map { UInt8($0) }
+    var tiff = [UInt8]("II".utf8) + le(42, 2) + le(8, 4) + le(2, 2)                                             // main: at 8, two fields
+    tiff += le(0x010F, 2) + le(2, 2) + le(6, 4) + le(38, 4) + le(0x8769, 2) + le(4, 2) + le(1, 4) + le(44, 4) + le(0, 4)
+    tiff += [UInt8]("RICOH\0".utf8) + le(3, 2)                                                                 // Exif: at 44, three fields
+    tiff += le(0x9003, 2) + le(2, 2) + le(20, 4) + le(86, 4) + le(0x927C, 2) + le(7, 2) + le(maker.count, 4) + le(106, 4) + le(0xA40B, 2) + le(7, 2) + le(4, 4) + [1, 2, 3, 4] + le(0, 4)
+    tiff += [UInt8]("2024:05:01 10:20:30\0".utf8) + maker
+    func segment(_ kind: UInt8, _ t: Data) -> Data { Data([0xFF, kind, UInt8((t.count + 2) >> 8), UInt8((t.count + 2) & 255)]) + t }
+    func jpeg(_ name: String, _ blocks: Data) throws -> URL {
+        let f = D.appendingPathComponent(name), dn = CGImageDestinationCreateWithURL(f as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dn, im, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary); CGImageDestinationFinalize(dn)
+        let d = try Data(contentsOf: f)
+        // the pictures ImageIO writes already have an Exif block: only what isn't information about them stays
+        var r = Data([0xFF, 0xD8]) + blocks, p = 2
+        while d[p + 1] != 0xDA { let e = p + 2 + (Int(d[p + 2]) << 8 | Int(d[p + 3])); if d[p + 1] != 0xE1 { r += d[p..<e] }; p = e }
+        try (r + d[p...]).write(to: f)
+        return f
+    }
+    let ricoh = try jpeg("ricoh.jpg", segment(0xE1, Data("Exif\0\0".utf8) + Data(tiff)))
+    check(ExifBlock.read(ricoh)?.foreignNotes == maker && ExifBlock.read(ricoh)?.maker == "RICOH", "(test photo with notes)")
+    _ = try Compressor.heic(ricoh, quality: 0.6, maxSide: 0, output: output)
+    check(ExifBlock.read(output)?.foreignNotes == nil && (try? Compressor.verify(photo: output, original: ricoh, maxSide: 0)) == nil && Compressor.mayLackCameraNotes(output), "Apple's encoder drops them: the check refuses")
+    for side in [0, 2560] {
+        _ = try Compressor.encodePhoto(ricoh, q: 60, maxSide: side, bytes: CompressionJob.bytes(ricoh), output: output)
+        let e = ExifBlock.read(output)
+        check(e?.foreignNotes == maker && e?.notes?.lowerBound == 106 && e?.exif.first { $0.tag == 0xA40B }?.value == [1, 2, 3, 4], "they follow to the byte, at the same place, with the rare fields (\(side == 0 ? "full size" : "reduced"))")
+        check((try? Compressor.verify(photo: output, original: ricoh, maxSide: side)) != nil && Compressor.imageMetadata(output)["Exif.DateTimeOriginal"] == "2024:05:01 10:20:30" && !Compressor.mayLackCameraNotes(output), "… and the check accepts it")
+    }
+    // edited in Photos: the edited picture has lost the notes, the original has them
+    for (name, type) in [("edited.jpg", "public.jpeg"), ("edited.heic", "public.heic")] {
+        let f = D.appendingPathComponent(name), dn = CGImageDestinationCreateWithURL(f as CFURL, type as CFString, 1, nil)!
+        CGImageDestinationAddImage(dn, TestMedia.frame(7), [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "RICOH"], kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:01 10:20:30"]] as CFDictionary); CGImageDestinationFinalize(dn)
+        let before = Compressor.imageMetadata(f), shown = Compressor.thumbnail(f)!
+        try Compressor.restoreCameraNotes(f, from: ricoh, onlyNotes: true)
+        check(ExifBlock.read(f)?.foreignNotes == maker && Compressor.imageMetadata(f) == before && Compressor.similarity(shown, Compressor.thumbnail(f)!) > 99.99, "an edited picture takes them back from its original (\(name))")
+        try Compressor.restoreCameraNotes(f, from: ricoh, onlyNotes: true)
+        check(ExifBlock.read(f)?.foreignNotes == maker, "… and doing it twice changes nothing")
+    }
+    let gopro = try jpeg("gopro.jpg", segment(0xE6, Data("GoPro\0DEVC".utf8)))
+    _ = try Compressor.encodePhoto(gopro, q: 60, maxSide: 0, bytes: CompressionJob.bytes(gopro), output: output)
+    check(!Compressor.keepsCameraNotes(output, gopro) && (try? Compressor.verify(photo: output, original: gopro, maxSide: 0)) == nil, "notes that a HEIC can't hold (GoPro): refused, left untouched")
+    // prepared by an earlier version, and still waiting to be replaced
+    _ = try Compressor.heic(ricoh, quality: 0.6, maxSide: 0, output: output)
+    func waiting(_ checked: Bool?) -> PreparedItem { PreparedItem(id: "a", file: output, motion: nil, name: "R.HEIC", video: false, before: 2, after: 1, signature: "", setting: CompressionSetting(quality: 60, maxSide: 0), notesChecked: checked) }
+    check(CompressionJob.lacksNotes(waiting(nil)) && !CompressionJob.lacksNotes(waiting(true)), "a photo prepared without its notes by an earlier version is prepared again, once")
+
     title("Live Photo with another key photo")
     // the picture was taken at frame 45; "Make Key Photo" in Photos chose frame 20. What Photos writes was read from its own editing engine.
     let T = PHAssetResourceType.self, id = "11111111-2222-3333-4444-555555555555"
@@ -661,6 +709,7 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
     let i2 = try await Compressor.videoInfo(v2)
     check(i2.w == 1280 && abs(i2.duration - 1.5) < 0.1, "reduced to 720p, full length, every frame read back")
     check(MovieDates.read(v2) == UInt64(ISO8601DateFormatter().date(from: "2025-05-09T23:58:21Z")!.timeIntervalSince1970 + MovieDates.since1904), "the internal date is when it was taken, not compressed")
+    check(MovieDates.all(v2).map { $0.count >= 3 && Set($0).count == 1 } == true, "… for the movie and each of its tracks")
     let pv2 = try await AVURLAsset(url: v2).loadTracks(withMediaType: .video).first!, keptMetadata = try await pv2.load(.metadata)
     check(keptMetadata.contains { $0.identifier == lensKey && $0.stringValue == "Test lens" }, "the lens name is kept")
     try MovieDates.write(0, in: v2)

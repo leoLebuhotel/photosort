@@ -413,7 +413,8 @@
 "Slides, boards and screens" = "Diapos, tableaux et écrans";
 "Some information would be lost (%@), so it was left untouched." = "Des informations seraient perdues (%@) : elle n’a pas été touchée.";
 "Still Photo" = "Photo fixe";
-"Technical notes only the camera maker can read (%@)" = "Les notes techniques que seul le fabricant de l’appareil sait lire (%@)";
+"The camera maker's notes couldn't be kept, so it was left untouched." = "Les notes du fabricant de l’appareil n’ont pas pu être gardées : rien n’a été changé.";
+"Its internal date couldn't be kept, so it was left untouched." = "Sa date interne n’a pas pu être gardée : rien n’a été changé.";
 "Text on a screen or a board. Only the likely ones are checked." = "Du texte sur un écran ou un tableau. Seules les plus probables sont cochées.";
 "The Photographic Style, which stays as it looks now but can't be changed later" = "Le style photographique : l’aspect actuel reste, mais ne sera plus réglable";
 "Turn Live Photos into still photos: choose which ones. Only the motion and sound go. The picture stays untouched, and edits and portrait blur can still be changed." = "Transformez en photos fixes les Live Photos de votre choix. Seuls l’animation et le son partent. L’image reste intacte ; les retouches et le flou des portraits restent réglables.";
