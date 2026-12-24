@@ -587,7 +587,7 @@ struct SortPage: View {
 
     // MARK: - End and break
 
-    private var isFiltered: Bool { suggestion == nil && nav.filter.isActive }
+    private var isFiltered: Bool { suggestion == nil && nav.filter.applied(to: source).isActive }
 
     private var finishedPage: some View {
         ContentUnavailableView {

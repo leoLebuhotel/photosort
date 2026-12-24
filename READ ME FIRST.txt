@@ -117,6 +117,10 @@ to decide with the arrows, as when sorting. Favorites are never suggested.
 
 FREE UP SPACE WITHOUT DELETING
 ------------------------------
+Above the grid, choose a year, photos without faces, or the people you want, and the order. For example, pick "Without Faces",
+then Select All (Cmd-A), to remove the motion from your landscapes. This filter doesn't change the one on the home page.
+"Live Photos" in the sidebar opens the same grid; "One by One" at the top sorts them one at a time.
+
   Live Photos     keep the picture, remove the motion; edits and portrait blur can still be changed. If you had chosen another
                   key photo, that is the picture you keep, but the choice can't be changed anymore.
                   Photos made still before December 23, 2026 may still hold their motion, hidden: they come first, and one click selects them

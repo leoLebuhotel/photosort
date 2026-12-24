@@ -97,6 +97,8 @@ final class Navigation {
     /// Years expanded on the home page: still open when coming back to it.
     var openYears: Set<Int>?
     var filter: Filter { didSet { UserDefaults.standard.set(Storage.json(filter), forKey: "filter") } }
+    /// The filter of the grids that free up space.
+    var gridFilter = GridFilter()
     var showsInfo = false
     /// The people chosen on their page.
     var chosenPeople: [String] = []
@@ -234,6 +236,7 @@ struct RootView: View {
         switch nav.destination ?? .home {
         case .home: HomePage()
         case .sort(.kept): KeptPage()
+        case .sort(.livePhotos): LivePhotosPage()
         case let .sort(s): SortPage(source: s).id(s)
         case .suggestions: SuggestionsPage()
         case .suggestion(.duplicate): GroupsPage(duplicates: true)

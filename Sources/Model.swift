@@ -158,6 +158,34 @@ struct Filter: Hashable, Codable {
     var faces: FaceCount? = nil       // optional: filters saved by older versions don't have it
 
     var isActive: Bool { media != .all || notInAlbum || hidesFavorites || minSize > 0 || year != nil || faces != nil }
+
+    /// What applies when sorting by person. People are only recognized on photos, and choosing someone already says who must be there:
+    /// "videos only" or "no one", left on the home page, would hide every photo of everybody.
+    var forPeople: Filter {
+        var f = self
+        if f.media == .videos { f.media = .all }
+        f.faces = nil
+        return f
+    }
+    /// No Live Photo is a video either.
+    func applied(to s: Source) -> Filter {
+        if case .people = s { return forPeople }
+        var f = self
+        if s == .livePhotos && f.media == .videos { f.media = .all }
+        return f
+    }
+}
+
+/// The filter of the grids that free up space. On its own: it doesn't change what is sorted elsewhere, and is forgotten when the app closes.
+struct GridFilter: Equatable {
+    var filter = Filter(order: .largest)
+    var people: [String] = [] { didSet { if !people.isEmpty && filter.faces == .noOne { filter.faces = nil } } }
+    var match: PeopleMatch = .anyOfThem
+
+    var isActive: Bool { filter.isActive || !people.isEmpty }
+    /// "No one" and someone can't go together: the last one asked for wins.
+    mutating func setFaces(_ n: FaceCount?) { filter.faces = n; if n == .noOne { people = [] } }
+    mutating func clear() { self = GridFilter(filter: Filter(order: filter.order)) }
 }
 
 /// How many faces are on the photo.
@@ -192,6 +220,7 @@ enum Source: Hashable {
     case kept                   // what was already kept, to look at it again
     case suggestion(Reason)     // suggested by the analysis, one by one
     case onThisDay              // taken on a day like today, in past years
+    static let livePhotos = Source.type(PHAssetCollectionSubtype.smartAlbumLivePhotos.rawValue)
 
     var key: String {
         switch self {

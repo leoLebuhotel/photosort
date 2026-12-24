@@ -409,6 +409,30 @@ func featurePrint(_ x: [Int: Float]) -> [Float] {
         check([FaceCount.one, .two, .group].allSatisfy { v in Set(lib.queue(.all, Filter(faces: v))) == Set(lib.allIDs.filter { id in lib.choice(id) == nil && lib.asset(id)!.mediaType == .image && v.accepts((lib.asset(id) as! DemoAsset).cast.count) }) }, "the filter by number of faces only keeps the right photos")
         check(lib.counts(Filter())["p" + emma] == lib.remaining(.people([emma], .together), Filter()), "the number shown is the number to sort")
         people.rename(emma, " Emma ", lib)
+        // seen in real use: "videos" and "no one", chosen on the home page, left every person with nothing to sort
+        let hiding = Filter(media: .videos, order: .shuffled, faces: .noOne)
+        check(lib.remaining(.people([emma], .together), hiding) == lib.remaining(.people([emma], .together), Filter()) && lib.counts(hiding)["p" + emma] == lib.counts(Filter())["p" + emma] && !lib.queue(.people([emma], .together), hiding).isEmpty, "a filter for videos or for no one doesn't hide people from their own page")
+        check(lib.remaining(.people([emma], .together), Filter(year: 1950)) == 0, "… the other filters still apply")
+        check(hiding.applied(to: .livePhotos).media == .all && hiding.applied(to: .livePhotos).faces == .noOne && hiding.applied(to: .all) == hiding, "… nor the Live Photos, sorted one by one")
+        // the filter of the grids
+        let every = lib.allIDs.compactMap(lib.asset), weigh = { (a: PHAsset) in lib.size(a) }
+        func grid(_ g: GridFilter) -> [String] { lib.filtered(every, g, gain: weigh).map(\.localIdentifier) }
+        var g = GridFilter()
+        check(grid(g).count == every.count && zip(grid(g), grid(g).dropFirst()).allSatisfy { lib.size(lib.asset($0)!) >= lib.size(lib.asset($1)!) }, "grid: everything, the largest first")
+        g.filter.order = .newest
+        check(grid(g) == lib.allIDs, "… the newest first"); g.filter.order = .oldest
+        check(grid(g) == lib.allIDs.reversed(), "… the oldest first")
+        g.people = [emma, noah]; g.match = .together
+        check(Set(grid(g)) == Set(lib.ids(.people([emma, noah], .together))), "… only the photos of the people chosen")
+        g.setFaces(.two)
+        check(!g.people.isEmpty && Set(grid(g)).isSubset(of: lib.ids(.people([emma, noah], .together))), "… with a number of faces")
+        g.setFaces(.noOne)
+        check(g.people.isEmpty && grid(g).allSatisfy { lib.peopleIndex.faceCounts[$0] == 0 }, "… without faces: the people chosen are let go")
+        g.people = [emma]
+        check(g.filter.faces == nil && !grid(g).isEmpty, "… and choosing someone lets go of \"without faces\"")
+        let yr = Int(lib.l.years[0]); g.clear(); g.filter.year = yr
+        check(!grid(g).isEmpty && grid(g).allSatisfy { Int(lib.l.years[lib.l.rank[$0]!]) == yr }, "… a single year")
+        g.clear(); check(!g.isActive && g.filter.order == .oldest, "… and clearing keeps the order")
         check(lib.title(.people([emma], .together)) == "Emma", "the name becomes the title of the sorting page")
         let union = Set(lib.ids(.people([emma, noah], .anyOfThem)))
         let survivor = people.merge([noah, emma], lib)

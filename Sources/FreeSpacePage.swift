@@ -24,30 +24,61 @@ enum SpaceKind: String, CaseIterable, Identifiable {
 }
 
 struct FreeSpacePage: View {
+    @State private var kind: SpaceKind = .live
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Kind", selection: $kind) { ForEach(SpaceKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520).padding(.top, 16)
+            SpaceGrid(kind: kind).id(kind)
+        }
+        .navigationTitle("Free Up Space")
+        .navigationSubtitle("")
+    }
+}
+
+/// Live Photos, from the sidebar: the same grid as in Free Up Space, or one by one to keep or delete them.
+struct LivePhotosPage: View {
+    @Environment(Library.self) private var library
+    @State private var oneByOne = false
+
+    var body: some View {
+        Group {
+            if oneByOne { SortPage(source: .livePhotos) }
+            else { SpaceGrid(kind: .live).navigationTitle(library.title(.livePhotos)).navigationSubtitle("") }
+        }
+        .toolbar { ViewPicker(oneByOne: $oneByOne, hint: "Choose which Live Photos become still, or sort them one by one") }
+    }
+}
+
+/// Everything that can free space in one way, with a filter: choose the photos, then add them to the review.
+struct SpaceGrid: View {
+    let kind: SpaceKind
     @Environment(Library.self) private var library
     @Environment(Navigation.self) private var nav
     @AppStorage("compress1080p") private var includes1080p = false
-    @State private var kind: SpaceKind = .live
+    @State private var content = Content()
     @State private var selection: Set<String> = []
     @State private var previewed: PHAsset?
     @State private var preset = 1
     @State private var keptFile: KeptFile = .jpeg
 
+    /// Worked out when something changes, not with each click.
+    private struct Content { var isReady = false, isEmpty = true; var items: [PHAsset] = [], hidden: [PHAsset] = []; var total: Int64 = 0 }
+
     var body: some View {
-        let all = eligible, hidden = kind == .live ? library.leftBehind(all) : [], first = Set(hidden.map(\.id)), l = hidden + all.filter { !first.contains($0.id) }
-        let total = l.reduce(Int64(0)) { $0 + gain($1) }
+        let l = content.items
         VStack(spacing: 0) {
             VStack(spacing: 10) {
-                Picker("Kind", selection: $kind) { ForEach(SpaceKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
                 Text(kind.detail).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 560)
                 if kind == .videos { Picker("Setting", selection: $preset) { ForEach(Compressor.videoPresets.indices, id: \.self) { Text(Compressor.videoTitle(Compressor.videoPresets[$0])).tag($0) } }.pickerStyle(.segmented).fixedSize() }
                 if kind == .raw { Picker("Keep", selection: $keptFile) { Text("JPEG").tag(KeptFile.jpeg); Text("RAW").tag(KeptFile.raw) }.pickerStyle(.segmented).fixedSize() }
+                if !content.isEmpty { GridFilterBar(photosOnly: kind != .videos) }
             }
-            .padding(.vertical, 16)
-            if !hidden.isEmpty { leftBehindCard(hidden) }
-            if l.isEmpty {
-                ContentUnavailableView("Nothing Here", systemImage: "checkmark.circle", description: Text(kind == .videos && !includes1080p ? "Videos at 1080p or below keep their full quality. You can change this in Settings." : "Nothing to free up in this category."))
-            } else {
+            .padding(.vertical, 14).padding(.horizontal, 20)
+            if !content.hidden.isEmpty { leftBehindCard(content.hidden) }
+            if !content.isReady { Spacer() }
+            else if l.isEmpty { emptyPage }
+            else {
                 ScrollView {
                     PhotoGrid(items: l, selection: $selection, previewed: $previewed) { a in
                         if kind == .live && library.hidesMotion(a) { Text("Hidden motion · \(Format.size(gain(a)))") } else { Text("Frees \(Format.size(gain(a)))") }
@@ -56,7 +87,7 @@ struct FreeSpacePage: View {
                 HStack(spacing: 12) {
                     Button(selection.count == l.count ? "Deselect All" : "Select All") { toggleAll(l) }.keyboardShortcut("a").help("Select or deselect everything (⌘A or Ctrl-A)")
                         .background { Button("Select All") { toggleAll(l) }.keyboardShortcut("a", modifiers: .control).hidden().accessibilityHidden(true) }
-                    Text("\(Format.n(l.count, .item)), up to \(Format.size(total))").foregroundStyle(.secondary)
+                    Text("\(Format.n(l.count, .item)), up to \(Format.size(content.total))").foregroundStyle(.secondary)
                     Spacer()
                     let c = l.filter { selection.contains($0.id) }
                     Button(c.isEmpty ? String(localized: "Add to Review") : String(localized: "Add \(Format.number(c.count)) to Review · \(Format.size(c.reduce(0) { $0 + gain($1) }))")) { addToReview(c) }
@@ -65,10 +96,29 @@ struct FreeSpacePage: View {
                 .controlSize(.large).padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
             }
         }
-        .navigationTitle("Free Up Space")
-        .navigationSubtitle("")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .previewSheet($previewed, l)
-        .onChange(of: kind) { selection = [] }
+        .onAppear { reload() }
+        .onChange(of: "\(library.version) \(preset) \(keptFile.rawValue) \(includes1080p)") { reload() }
+        .onChange(of: nav.gridFilter) { reload() }
+    }
+
+    /// What the filter hides is no longer selected: nothing is added to the review without being seen.
+    private func reload() {
+        let all = eligible, hidden = kind == .live ? library.filtered(library.leftBehind(all), nav.gridFilter, gain: gain) : [], first = Set(hidden.map(\.id))
+        let l = hidden + library.filtered(all.filter { !first.contains($0.id) }, nav.gridFilter, gain: gain)
+        content = Content(isReady: true, isEmpty: all.isEmpty, items: l, hidden: hidden, total: l.reduce(0) { $0 + gain($1) })
+        selection.formIntersection(l.map(\.id))
+    }
+
+    @ViewBuilder private var emptyPage: some View {
+        if content.isEmpty {
+            ContentUnavailableView("Nothing Here", systemImage: "checkmark.circle", description: Text(kind == .videos && !includes1080p ? "Videos at 1080p or below keep their full quality. You can change this in Settings." : "Nothing to free up in this category."))
+        } else {
+            ContentUnavailableView {
+                Label("Nothing Matches", systemImage: "line.3.horizontal.decrease.circle")
+            } description: { Text("Nothing left here with the current filter.") } actions: { Button("Clear Filter") { nav.gridFilter.clear() } }
+        }
     }
 
     /// Photos made still by an earlier version, whose motion Photos kept: one click selects them. The other hidden motions are only shown.
@@ -85,9 +135,9 @@ struct FreeSpacePage: View {
         .padding(14).background(.background.secondary, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 20)
     }
 
-    /// The biggest gains first; never what is protected, or already marked to compress or delete.
+    /// Never what is protected, or already marked to compress or delete.
     private var eligible: [PHAsset] {
-        library.sizesByID.compactMap { id, f -> (PHAsset, Int64)? in
+        library.sizesByID.compactMap { id, f -> PHAsset? in
             let isEligible: Bool = switch kind {
             case .live: f.live > 0 && f.raw == 0
             case .hiddenOriginal: f.hiddenOriginal > 200_000
@@ -99,10 +149,8 @@ struct FreeSpacePage: View {
             if kind == .raw && a.hasAdjustments { return nil }
             if kind == .live && f.hiddenOriginal > 0 && !a.hasAdjustments { return nil }
             if kind == .hiddenOriginal && a.mediaSubtypes.contains(.photoDepthEffect) { return nil }     // the blur of a portrait would be frozen
-            let g = gain(a)
-            return g > max(100_000, f.total / 20) ? (a, g) : nil
+            return gain(a) > max(100_000, f.total / 20) ? a : nil
         }
-        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.id < $1.0.id }.map(\.0)
     }
 
     private func setting(_ a: PHAsset) -> CompressionSetting? {

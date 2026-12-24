@@ -9,7 +9,7 @@ struct Sidebar: View {
     @Environment(Navigation.self) private var nav
     @AppStorage("sidebarYearsOpen") private var yearsOpen = false
     @AppStorage("sidebarTypesOpen") private var typesOpen = false
-    @AppStorage("sidebarAlbumsOpen") private var albumsOpen = false
+    @State private var albumsOpen = false          // the list can be very long: closed again each time the app opens
     @State private var openYears: Set<Int> = []
 
     var body: some View {

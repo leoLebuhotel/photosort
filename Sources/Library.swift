@@ -226,6 +226,18 @@ final class Library {
         return true
     }
 
+    /// For the grids: the filter, the people and the order. `gain`: what each one frees, for the largest first.
+    func filtered(_ list: [PHAsset], _ g: GridFilter, gain: (PHAsset) -> Int64) -> [PHAsset] {
+        let who = g.people.isEmpty ? nil : Set(ids(.people(g.people, g.match)))
+        let r = list.filter { a in (!g.filter.isActive || matches(a.localIdentifier, g.filter)) && who?.contains(a.localIdentifier) ?? true }
+        let rank = { (a: PHAsset) in self.l.rank[a.localIdentifier] ?? .max }
+        switch g.filter.order {
+        case .largest: return r.map { ($0, gain($0)) }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.localIdentifier < $1.0.localIdentifier }.map(\.0)
+        case .oldest: return r.sorted { rank($0) > rank($1) }
+        default: return r.sorted { rank($0) < rank($1) }
+        }
+    }
+
     /// Every item of a source, newest first.
     func ids(_ s: Source) -> [String] {
         switch s {
@@ -278,11 +290,11 @@ final class Library {
     }
 
     /// What is left to sort in a source, with the filter.
-    func remaining(_ s: Source, _ f: Filter) -> Int { ids(s).reduce(0) { $0 + (choice($1) == nil && matches($1, f) ? 1 : 0) } }
+    func remaining(_ s: Source, _ f: Filter) -> Int { let f = f.applied(to: s); return ids(s).reduce(0) { $0 + (choice($1) == nil && matches($1, f) ? 1 : 0) } }
 
     /// The queue to sort: what has no choice yet, filtered and in the requested order.
     func queue(_ s: Source, _ f: Filter) -> [String] {
-        let wanted: Choice? = s == .kept ? .keep : nil
+        let wanted: Choice? = s == .kept ? .keep : nil, f = f.applied(to: s)
         var r = ids(s).filter { choice($0) == wanted && matches($0, f) }
         switch f.order {
         case .newest: break
@@ -333,7 +345,8 @@ final class Library {
         }
         c["bytes"] = bytes; c["sortedBytes"] = sortedBytes
         for a in l.albums { c["al" + a.id] = a.ids.reduce(0) { $0 + (choice($1) == nil && passes($1) ? 1 : 0) } }
-        for (id, p) in peopleIndex.photos { c["p" + id] = p.reduce(0) { $0 + (l.byID[$1] != nil && choice($1) == nil && passes($1) ? 1 : 0) } }
+        let ofPeople = f.forPeople, passesForPeople = { (id: String) in !ofPeople.isActive || self.matches(id, ofPeople) }
+        for (id, p) in peopleIndex.photos { c["p" + id] = p.reduce(0) { $0 + (l.byID[$1] != nil && choice($1) == nil && passesForPeople($1) ? 1 : 0) } }
         for t in l.types { c["t\(t.id)"] = t.ids.reduce(0) { $0 + (choice($1) == nil && passes($1) ? 1 : 0) } }
         memo[key] = c
         return c

@@ -287,6 +287,9 @@ struct PeoplePage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Click one or more people, then choose what to sort.").font(.callout).foregroundStyle(.secondary)
+                        if nav.filter.forPeople.isActive {
+                            HStack { Text("Some items are hidden by the filter."); Button("Clear Filter") { nav.filter = Filter(order: nav.filter.order) } }.font(.callout)
+                        }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 8)], spacing: 14) { ForEach(l) { personCard($0, c["p" + $0.id] ?? 0) } }
                         HStack(spacing: 16) {
                             if rareCount > 0 && !showsHidden { Button(showsRare ? "Hide People Seen Only a Few Times" : "Show \(Format.number(rareCount)) More, Seen Only a Few Times") { showsRare.toggle() } }

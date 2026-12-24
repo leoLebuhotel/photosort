@@ -9,16 +9,24 @@ struct KeptPage: View {
 
     var body: some View {
         Group { if oneByOne { SortPage(source: .kept, first: first) } else { KeptGrid(first: $first) } }
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("View", selection: $oneByOne) {
-                        Label("Grid", systemImage: "square.grid.2x2").tag(false)
-                        Label("One by One", systemImage: "rectangle.portrait.on.rectangle.portrait.angled").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelStyle(.titleAndIcon).fixedSize()
-                    .help("See everything you kept, or go through it one by one")
-                }
+            .toolbar { ViewPicker(oneByOne: $oneByOne, hint: "See everything you kept, or go through it one by one") }
+    }
+}
+
+/// The two ways to look at a page: all at once, or one photo at a time.
+struct ViewPicker: ToolbarContent {
+    @Binding var oneByOne: Bool
+    let hint: LocalizedStringKey
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Picker("View", selection: $oneByOne) {
+                Label("Grid", systemImage: "square.grid.2x2").tag(false)
+                Label("One by One", systemImage: "rectangle.portrait.on.rectangle.portrait.angled").tag(true)
             }
+            .pickerStyle(.segmented).labelStyle(.titleAndIcon).fixedSize()
+            .help(hint)
+        }
     }
 }
 

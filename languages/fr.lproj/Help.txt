@@ -107,6 +107,10 @@ pour décider avec les flèches comme dans le tri. Les favoris ne sont jamais pr
 
 LIBÉRER DE LA PLACE SANS SUPPRIMER
 ----------------------------------
+Au-dessus de la grille, choisissez une année, les photos sans visage ou les personnes voulues, et l'ordre. Par exemple, « Sans visage »,
+puis Tout sélectionner (Cmd-A), pour retirer l'animation de vos paysages. Ce filtre ne change pas celui de l'accueil.
+« Live Photos » dans la barre latérale ouvre la même grille ; « Une par une », en haut, les trie une à la fois.
+
   Live Photos           garder l'image, retirer l'animation ; les retouches et le flou des portraits restent réglables. Si vous aviez choisi
                         une autre photo principale, c'est elle qui reste, mais ce choix ne pourra plus être changé.
                         Les photos rendues fixes avant le 23 décembre 2026 gardent parfois leur animation, cachée : elles viennent en

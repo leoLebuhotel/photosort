@@ -619,3 +619,13 @@
 "A frame of the motion has fewer pixels than the photo the camera took." = "Une image de l’animation a moins de pixels que la photo prise par l’appareil.";
 "The size of the picture: %@ instead of %@" = "La taille de l’image : %@ au lieu de %@";
 "The size of the picture (%@): the new key photo comes from the motion and is smaller" = "La taille de l’image (%@) : la nouvelle photo principale vient de l’animation et elle est plus petite";
+"Every Year" = "Toutes les années";
+"Only one year" = "Une seule année";
+"With or Without Faces" = "Avec ou sans visage";
+"Without Faces" = "Sans visage";
+"More" = "Plus";
+"More (On)" = "Plus (actif)";
+"Only the photos of the people you choose" = "Seulement les photos des personnes choisies";
+"Photos with" = "Photos avec";
+"You can add names in People." = "Vous pouvez donner des noms dans Personnes.";
+"Choose which Live Photos become still, or sort them one by one" = "Choisir les Live Photos à rendre fixes, ou les trier une par une";

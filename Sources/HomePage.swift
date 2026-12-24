@@ -204,13 +204,14 @@ struct HomePage: View {
             Text("Media Types").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                 ForEach(library.types.filter { !$0.ids.isEmpty }) { t in
-                    let n = c["t\(t.id)"] ?? 0
+                    // Live Photos open as a grid, with a filter of its own: the one of this page doesn't close it
+                    let n = c["t\(t.id)"] ?? 0, isGrid = Source.type(t.id) == .livePhotos
                     Button { startSorting(.type(t.id)) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: t.icon).font(.title3).foregroundStyle(.tint).frame(width: 26).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(t.title).font(.subheadline.bold()).lineLimit(1)
-                                Text(n == 0 ? "Nothing left" : "\(Format.number(n)) left").font(.caption).foregroundStyle(.secondary)
+                                Text(isGrid ? "\(Format.n(t.ids.count, .photo))" : n == 0 ? "Nothing left" : "\(Format.number(n)) left").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
                         }
@@ -218,8 +219,8 @@ struct HomePage: View {
                         .cardBackground()
                     }
                     .buttonStyle(.plain)
-                    .disabled(n == 0)
-                    .opacity(n == 0 ? 0.5 : 1)
+                    .disabled(n == 0 && !isGrid)
+                    .opacity(n == 0 && !isGrid ? 0.5 : 1)
                 }
             }
         }

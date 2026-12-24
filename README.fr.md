@@ -15,6 +15,7 @@ Elle peut aussi :
 - compresser les grosses vidéos, retirer l'animation des Live Photos, ou ne garder que le RAW ou le JPEG quand il y a les deux
 - couper les vidéos : seule la partie choisie est écrite dans le nouveau fichier, rien n'y reste caché
 - choisir une autre photo principale pour une Live Photo, puis garder l'animation ou seulement l'image (la nouvelle image est plus petite, environ 3 mégapixels au lieu de 12 : l'app le dit avant de confirmer)
+- retirer l'animation de nombreuses Live Photos à la fois : la grille se filtre par année, sans visage ou par personne
 - trier par personne, ou par plusieurs personnes ensemble, avec des visages reconnus sur le Mac
 - trier par lieu, sur une carte où les photos sont groupées, ou dans une liste de villes et de pays
 - afficher au-dessus de chaque photo les mégapixels, l'appareil, l'objectif et le lieu, pour savoir ce qu'on supprime
